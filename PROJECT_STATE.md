@@ -2,9 +2,9 @@
 
 ## 1. Status Snapshot
 - **App Name:** 小白記賬 (*XiaoBai HK Ledger*)
-- **Current Stage:** Core App Built & Deployed to Vercel Hobby (Awaiting User Free Cloud Keys for Supabase + Groq/Gemini + Invite Code)
-- **Live Cloud URL:** *(pending initial deploy)*
-- **GitHub Repo URL:** `https://github.com/WhiteShadow926/xiaobai-ledger`
+- **Current Stage:** Core App Built & Live on Vercel Hobby (Awaiting User Free Cloud Keys for Supabase + Groq/Gemini + Invite Code)
+- **Live Cloud URL:** https://xiaobai-ledger-peach.vercel.app *(Vercel Hobby `$0/month`, HTTP `200` verified)*
+- **GitHub Repo URL:** https://github.com/WhiteShadow926/xiaobai-ledger
 - **Supabase Cloud Project:** *(pending creation once user provides temporary CLI token)*
 
 ---
