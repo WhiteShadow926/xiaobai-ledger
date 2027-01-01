@@ -318,7 +318,7 @@ export function ChatLedgerTab({
                           {msg.provider === 'groq'
                             ? 'Groq Whisper + Llama AI'
                             : msg.provider === 'gemini'
-                              ? 'Gemini 2.5 Flash AI'
+                              ? 'Gemini 3.5 Flash AI'
                               : lang === 'zh'
                                 ? '港式本地智能分析'
                                 : 'Local HK Smart Parser'}
