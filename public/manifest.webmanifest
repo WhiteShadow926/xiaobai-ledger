@@ -1,0 +1,10 @@
+{
+  "name": "小白記賬 | XiaoBai HK Ledger",
+  "short_name": "小白記賬",
+  "description": "港式 AI 對話及語音記賬本 — 支援粵語、普通話及英文自動分類與 Excel 導出",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#FFF8E7",
+  "theme_color": "#10B981",
+  "orientation": "portrait-primary"
+}

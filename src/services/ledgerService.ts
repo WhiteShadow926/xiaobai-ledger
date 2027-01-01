@@ -1,0 +1,459 @@
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { getHkTodayIso, STARTER_CATEGORIES } from '../data/hkPreset';
+import type {
+  AiParseResponse,
+  Category,
+  ChatMessage,
+  InputMode,
+  LanguageHint,
+  ParsedDraftItem,
+  PaymentMethodId,
+  SkinId,
+  Transaction,
+  UserProfile,
+} from '../types/ledger';
+import { parseExpensesLocally } from './localExpenseParser';
+
+const SUPABASE_URL = (import.meta.env.VITE_SUPABASE_URL as string | undefined)?.trim();
+const SUPABASE_ANON_KEY = (import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined)?.trim();
+
+let cachedClient: SupabaseClient | null = null;
+
+export function isCloudConfigured(): boolean {
+  return Boolean(SUPABASE_URL && SUPABASE_ANON_KEY);
+}
+
+export function getSupabaseClient(): SupabaseClient | null {
+  if (!SUPABASE_URL || !SUPABASE_ANON_KEY) return null;
+  if (!cachedClient) {
+    cachedClient = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+      auth: {
+        persistSession: true,
+        autoRefreshToken: true,
+        detectSessionInUrl: true,
+      },
+    });
+  }
+  return cachedClient;
+}
+
+const SANDBOX_STORAGE_KEY = 'xiaobai_sandbox_state_v1';
+
+interface SandboxState {
+  profile: UserProfile;
+  categories: Category[];
+  transactions: Transaction[];
+  chatMessages: ChatMessage[];
+}
+
+function makeUuid(): string {
+  if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) {
+    return crypto.randomUUID();
+  }
+  return `id-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function buildStarterCategories(): Category[] {
+  return STARTER_CATEGORIES.map((c) => ({
+    ...c,
+    id: `cat-${c.slug}`,
+  }));
+}
+
+function shiftDate(iso: string, delta: number): string {
+  const [y, m, d] = iso.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  dt.setUTCDate(dt.getUTCDate() + delta);
+  return dt.toISOString().slice(0, 10);
+}
+
+export function loadSandboxState(): SandboxState {
+  try {
+    const raw = window.localStorage.getItem(SANDBOX_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as SandboxState;
+      if (parsed?.profile && Array.isArray(parsed.categories)) {
+        return parsed;
+      }
+    }
+  } catch {
+    // Ignore corrupt localStorage
+  }
+
+  const today = getHkTodayIso();
+  const yesterday = shiftDate(today, -1);
+  const categories = buildStarterCategories();
+
+  const tx1: Transaction = {
+    id: makeUuid(),
+    type: 'expense',
+    categoryId: 'cat-food',
+    categorySlug: 'food',
+    categoryNameZh: '餐飲美食',
+    categoryNameEn: 'Food & Dining',
+    iconKey: 'food',
+    colorHex: '#EF4444',
+    amount: 48,
+    description: '沙嗲牛肉麵 + 凍奶茶',
+    paymentMethod: 'octopus',
+    txDate: today,
+    inputMode: 'chat',
+    rawInput: '朝早茶記食沙嗲牛肉麵加凍奶茶48蚊，搭港鐵12.5用八達通',
+    createdAt: new Date().toISOString(),
+  };
+
+  const tx2: Transaction = {
+    id: makeUuid(),
+    type: 'expense',
+    categoryId: 'cat-transport',
+    categorySlug: 'transport',
+    categoryNameZh: '交通出行',
+    categoryNameEn: 'Transport',
+    iconKey: 'transport',
+    colorHex: '#0EA5E9',
+    amount: 12.5,
+    description: '搭港鐵返工',
+    paymentMethod: 'octopus',
+    txDate: today,
+    inputMode: 'chat',
+    rawInput: '朝早茶記食沙嗲牛肉麵加凍奶茶48蚊，搭港鐵12.5用八達通',
+    createdAt: new Date().toISOString(),
+  };
+
+  const tx3: Transaction = {
+    id: makeUuid(),
+    type: 'expense',
+    categoryId: 'cat-food',
+    categorySlug: 'food',
+    categoryNameZh: '餐飲美食',
+    categoryNameEn: 'Food & Dining',
+    iconKey: 'food',
+    colorHex: '#EF4444',
+    amount: 320,
+    description: '旺角打邊爐',
+    paymentMethod: 'payme',
+    txDate: yesterday,
+    inputMode: 'voice',
+    rawInput: '尋晚旺角打邊爐320用PayMe',
+    createdAt: new Date(Date.now() - 86400_000).toISOString(),
+  };
+
+  const tx4: Transaction = {
+    id: makeUuid(),
+    type: 'income',
+    categoryId: 'cat-salary',
+    categorySlug: 'salary',
+    categoryNameZh: '糧單薪金',
+    categoryNameEn: 'Salary',
+    iconKey: 'salary',
+    colorHex: '#10B981',
+    amount: 28000,
+    description: '月薪出糧',
+    paymentMethod: 'bank_transfer',
+    txDate: shiftDate(today, -2),
+    inputMode: 'manual',
+    createdAt: new Date(Date.now() - 172800_000).toISOString(),
+  };
+
+  const initial: SandboxState = {
+    profile: {
+      id: 'local-sandbox-user',
+      email: 'preview@xiaobai.hk',
+      displayName: '小白試玩用戶',
+      preferredLang: 'zh',
+      skin: 'cct',
+      mascotMuted: false,
+      monthlyBudget: 8000,
+      isApproved: true,
+    },
+    categories,
+    transactions: [tx1, tx2, tx3, tx4],
+    chatMessages: [
+      {
+        id: makeUuid(),
+        role: 'user',
+        content: '朝早茶記食沙嗲牛肉麵加凍奶茶48蚊，搭港鐵12.5用八達通',
+        inputMode: 'chat',
+        transactionIds: [],
+        createdAt: new Date(Date.now() - 120_000).toISOString(),
+      },
+      {
+        id: makeUuid(),
+        role: 'assistant',
+        content: '一箭雙鵰！幫你拆分咗餐飲 HK$48 同交通 HK$12.5，點下面張單可以隨時改分類～',
+        inputMode: 'chat',
+        provider: 'local',
+        transactionIds: [tx1.id, tx2.id],
+        createdAt: new Date(Date.now() - 115_000).toISOString(),
+      },
+    ],
+  };
+
+  saveSandboxState(initial);
+  return initial;
+}
+
+export function saveSandboxState(state: SandboxState): void {
+  try {
+    window.localStorage.setItem(SANDBOX_STORAGE_KEY, JSON.stringify(state));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function getQueueKey(userId: string): string {
+  return `xiaobai_unsent_queue_${userId}`;
+}
+
+export function loadOfflineQueue(userId: string): Transaction[] {
+  try {
+    const raw = window.localStorage.getItem(getQueueKey(userId));
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as Transaction[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveOfflineQueue(userId: string, items: Transaction[]): void {
+  try {
+    window.localStorage.setItem(getQueueKey(userId), JSON.stringify(items));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export async function signUpWithInviteCode(params: {
+  email: string;
+  password: string;
+  displayName: string;
+  inviteCode: string;
+}): Promise<{ ok: boolean; error?: string }> {
+  const res = await fetch('/api/auth/signup', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+  const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+  if (!res.ok || !data.ok) {
+    return { ok: false, error: data.error || `HTTP ${res.status}` };
+  }
+  return { ok: true };
+}
+
+export async function loadCloudUserData(userId: string, email: string): Promise<{
+  profile: UserProfile;
+  categories: Category[];
+  transactions: Transaction[];
+  chatMessages: ChatMessage[];
+}> {
+  const client = getSupabaseClient();
+  if (!client) throw new Error('Supabase client not initialized');
+
+  let { data: prof } = await client.from('profiles').select('*').eq('id', userId).maybeSingle();
+  if (!prof) {
+    const fallbackName = email.split('@')[0] || '小白用戶';
+    await client.from('profiles').insert({ id: userId, display_name: fallbackName });
+    const reloaded = await client.from('profiles').select('*').eq('id', userId).maybeSingle();
+    prof = reloaded.data;
+  }
+
+  let { data: catRows } = await client
+    .from('categories')
+    .select('*')
+    .eq('user_id', userId)
+    .order('sort_order', { ascending: true });
+
+  if (!catRows || catRows.length === 0) {
+    await client.rpc('seed_default_categories_for_user', { p_user_id: userId });
+    const seeded = await client
+      .from('categories')
+      .select('*')
+      .eq('user_id', userId)
+      .order('sort_order', { ascending: true });
+    catRows = seeded.data || [];
+  }
+
+  // Flush any offline queued transactions first so zero data is ever lost
+  const queued = loadOfflineQueue(userId);
+  if (queued.length > 0) {
+    const stillQueued: Transaction[] = [];
+    for (const tx of queued) {
+      const { error } = await client.from('transactions').upsert({
+        id: tx.id,
+        user_id: userId,
+        type: tx.type,
+        category_id: tx.categoryId,
+        category_slug_snapshot: tx.categorySlug,
+        category_name_zh_snapshot: tx.categoryNameZh,
+        category_name_en_snapshot: tx.categoryNameEn,
+        icon_key_snapshot: tx.iconKey,
+        color_hex_snapshot: tx.colorHex,
+        amount: tx.amount,
+        description: tx.description,
+        payment_method: tx.paymentMethod,
+        tx_date: tx.txDate,
+        input_mode: tx.inputMode,
+        raw_input: tx.rawInput ?? null,
+        notes: tx.notes ?? null,
+      });
+      if (error) stillQueued.push(tx);
+    }
+    saveOfflineQueue(userId, stillQueued);
+  }
+
+  const [{ data: txRows }, { data: chatRows }] = await Promise.all([
+    client
+      .from('transactions')
+      .select('*')
+      .eq('user_id', userId)
+      .order('tx_date', { ascending: false })
+      .order('created_at', { ascending: false })
+      .limit(1000),
+    client
+      .from('chat_messages')
+      .select('*')
+      .eq('user_id', userId)
+      .order('created_at', { ascending: true })
+      .limit(150),
+  ]);
+
+  const profile: UserProfile = {
+    id: userId,
+    email,
+    displayName: prof?.display_name || email.split('@')[0] || '小白用戶',
+    preferredLang: prof?.preferred_lang === 'en' ? 'en' : 'zh',
+    skin: (['cct', 'neon', 'mtr'].includes(prof?.skin) ? prof.skin : 'cct') as SkinId,
+    mascotMuted: Boolean(prof?.mascot_muted),
+    monthlyBudget: Number(prof?.monthly_budget ?? 8000),
+    isApproved: Boolean(prof?.is_approved),
+  };
+
+  const categories: Category[] = (catRows || []).map((r) => ({
+    id: r.id,
+    slug: r.slug,
+    type: r.type,
+    nameZh: r.name_zh,
+    nameEn: r.name_en,
+    iconKey: r.icon_key,
+    colorHex: r.color_hex,
+    sortOrder: r.sort_order ?? 0,
+    isArchived: Boolean(r.is_archived),
+  }));
+
+  const transactions: Transaction[] = (txRows || []).map((r) => ({
+    id: r.id,
+    type: r.type,
+    categoryId: r.category_id,
+    categorySlug: r.category_slug_snapshot,
+    categoryNameZh: r.category_name_zh_snapshot,
+    categoryNameEn: r.category_name_en_snapshot,
+    iconKey: r.icon_key_snapshot,
+    colorHex: r.color_hex_snapshot,
+    amount: Number(r.amount),
+    description: r.description,
+    paymentMethod: (r.payment_method || 'octopus') as PaymentMethodId,
+    txDate: r.tx_date,
+    inputMode: (r.input_mode || 'chat') as InputMode,
+    rawInput: r.raw_input ?? undefined,
+    notes: r.notes ?? undefined,
+    createdAt: r.created_at,
+  }));
+
+  const chatMessages: ChatMessage[] = (chatRows || []).map((r) => ({
+    id: r.id,
+    role: r.role,
+    content: r.content,
+    inputMode: (r.input_mode || 'chat') as InputMode,
+    provider: r.provider ?? undefined,
+    transactionIds: Array.isArray(r.transaction_ids) ? r.transaction_ids : [],
+    createdAt: r.created_at,
+  }));
+
+  return { profile, categories, transactions, chatMessages };
+}
+
+export async function parseInputWithAiOrFallback(params: {
+  text?: string;
+  audioBase64?: string;
+  audioMimeType?: string;
+  languageHint: LanguageHint;
+  categories: Category[];
+  mascotMuted: boolean;
+  isSandbox: boolean;
+}): Promise<AiParseResponse> {
+  const todayIso = getHkTodayIso();
+
+  if (!params.isSandbox && isCloudConfigured()) {
+    const client = getSupabaseClient();
+    const session = client ? (await client.auth.getSession()).data.session : null;
+    if (session?.access_token) {
+      try {
+        const res = await fetch('/api/ai/parse', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${session.access_token}`,
+          },
+          body: JSON.stringify({
+            text: params.text,
+            audioBase64: params.audioBase64,
+            audioMimeType: params.audioMimeType,
+            languageHint: params.languageHint,
+            todayIso,
+            mascotMuted: params.mascotMuted,
+            categories: params.categories
+              .filter((c) => !c.isArchived)
+              .map((c) => ({
+                slug: c.slug,
+                type: c.type,
+                nameZh: c.nameZh,
+                nameEn: c.nameEn,
+              })),
+          }),
+        });
+        if (res.ok) {
+          const data = (await res.json()) as AiParseResponse;
+          if (data && Array.isArray(data.items)) {
+            return data;
+          }
+        }
+      } catch {
+        // Fall through to local smart HK parser
+      }
+    }
+  }
+
+  return parseExpensesLocally(params.text || '', params.categories, todayIso, params.mascotMuted);
+}
+
+export function materializeTransactionFromDraft(
+  draft: ParsedDraftItem,
+  categories: Category[],
+  inputMode: InputMode,
+  rawInput?: string
+): Transaction {
+  const cat =
+    categories.find((c) => c.slug === draft.categorySlug && c.type === draft.type) ||
+    categories.find((c) => c.slug === (draft.type === 'income' ? 'other_income' : 'other_expense')) ||
+    categories[0];
+
+  return {
+    id: makeUuid(),
+    type: draft.type,
+    categoryId: cat?.id ?? null,
+    categorySlug: cat?.slug ?? draft.categorySlug,
+    categoryNameZh: cat?.nameZh ?? (draft.type === 'income' ? '其他收入' : '其他支出'),
+    categoryNameEn: cat?.nameEn ?? (draft.type === 'income' ? 'Other Income' : 'Other Expense'),
+    iconKey: cat?.iconKey ?? 'other',
+    colorHex: cat?.colorHex ?? '#64748B',
+    amount: Math.round(draft.amount * 100) / 100,
+    description: draft.description,
+    paymentMethod: draft.paymentMethod,
+    txDate: draft.txDate,
+    inputMode,
+    rawInput,
+    createdAt: new Date().toISOString(),
+  };
+}

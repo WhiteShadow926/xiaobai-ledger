@@ -1,0 +1,233 @@
+@import "tailwindcss";
+
+/* ============================================================================
+   小白記賬 (XiaoBai HK Ledger) — 3 User-Switchable Hong Kong Theme Skins
+   1. cct  — 茶餐廳波普 (Cha Chaan Teng Pop-Art, matching 小屁孩飯堂)
+   2. neon — 霓虹夜市 (HK Neon Night Dark Mode)
+   3. mtr  — 港鐵八達通 (MTR & Octopus Clean Modern)
+   ============================================================================ */
+
+:root,
+html[data-skin="cct"] {
+  --bg-page: #fff8e7;
+  --bg-pattern: radial-gradient(#e7dec8 1.25px, transparent 1.25px);
+  --bg-pattern-size: 20px 20px;
+  --bg-card: #ffffff;
+  --bg-card-subtle: #fffbeb;
+  --bg-header: #fff8e7;
+  --bg-input: #ffffff;
+  --bg-user-bubble: #facc15;
+  --text-user-bubble: #1e1b18;
+  --bg-bot-bubble: #ffffff;
+  --text-main: #1e1b18;
+  --text-muted: #57534e;
+  --accent-primary: #10b981;
+  --accent-primary-text: #ffffff;
+  --accent-danger: #ef4444;
+  --accent-warn: #facc15;
+  --accent-warn-text: #1e1b18;
+  --border-color: #1e1b18;
+  --border-subtle: #e7e5e4;
+  --border-width: 2.5px;
+  --shadow-card: 4px 4px 0px #1e1b18;
+  --shadow-card-lg: 6px 6px 0px #1e1b18;
+  --shadow-btn: 3px 3px 0px #1e1b18;
+  --shadow-btn-hover: 4px 4px 0px #1e1b18;
+  --radius-card: 1rem;
+  --radius-btn: 0.85rem;
+}
+
+html[data-skin="neon"] {
+  --bg-page: #0b1120;
+  --bg-pattern: radial-gradient(rgba(56, 189, 248, 0.14) 1px, transparent 1px);
+  --bg-pattern-size: 24px 24px;
+  --bg-card: #131c31;
+  --bg-card-subtle: #1a2642;
+  --bg-header: rgba(11, 17, 32, 0.94);
+  --bg-input: #0f172a;
+  --bg-user-bubble: #f43f5e;
+  --text-user-bubble: #ffffff;
+  --bg-bot-bubble: #16223b;
+  --text-main: #f8fafc;
+  --text-muted: #94a3b8;
+  --accent-primary: #06b6d4;
+  --accent-primary-text: #04131c;
+  --accent-danger: #fb7185;
+  --accent-warn: #fbbf24;
+  --accent-warn-text: #111827;
+  --border-color: rgba(56, 189, 248, 0.48);
+  --border-subtle: rgba(148, 163, 184, 0.22);
+  --border-width: 1.5px;
+  --shadow-card: 0 0 18px rgba(6, 182, 212, 0.14), 0 8px 20px rgba(0, 0, 0, 0.42);
+  --shadow-card-lg: 0 0 26px rgba(244, 63, 94, 0.18), 0 12px 28px rgba(0, 0, 0, 0.55);
+  --shadow-btn: 0 0 12px rgba(6, 182, 212, 0.22);
+  --shadow-btn-hover: 0 0 18px rgba(244, 63, 94, 0.35);
+  --radius-card: 1rem;
+  --radius-btn: 0.85rem;
+}
+
+html[data-skin="mtr"] {
+  --bg-page: #f4f6f9;
+  --bg-pattern: linear-gradient(to right, rgba(0, 48, 87, 0.03) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(0, 48, 87, 0.03) 1px, transparent 1px);
+  --bg-pattern-size: 28px 28px;
+  --bg-card: #ffffff;
+  --bg-card-subtle: #f8fafc;
+  --bg-header: rgba(255, 255, 255, 0.96);
+  --bg-input: #f8fafc;
+  --bg-user-bubble: #003057;
+  --text-user-bubble: #ffffff;
+  --bg-bot-bubble: #ffffff;
+  --text-main: #0f172a;
+  --text-muted: #64748b;
+  --accent-primary: #0077c8;
+  --accent-primary-text: #ffffff;
+  --accent-danger: #e60012;
+  --accent-warn: #f7941d;
+  --accent-warn-text: #ffffff;
+  --border-color: #dbe3ee;
+  --border-subtle: #e2e8f0;
+  --border-width: 1px;
+  --shadow-card: 0 6px 20px rgba(15, 23, 42, 0.06);
+  --shadow-card-lg: 0 12px 30px rgba(15, 23, 42, 0.09);
+  --shadow-btn: 0 3px 10px rgba(15, 23, 42, 0.08);
+  --shadow-btn-hover: 0 6px 14px rgba(15, 23, 42, 0.14);
+  --radius-card: 1.15rem;
+  --radius-btn: 0.9rem;
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  body {
+    font-family: 'Fredoka', 'Noto Sans HK', system-ui, -apple-system, sans-serif;
+    background-color: var(--bg-page);
+    color: var(--text-main);
+    background-image: var(--bg-pattern);
+    background-size: var(--bg-pattern-size);
+    transition: background-color 0.2s ease, color 0.2s ease;
+    min-height: 100dvh;
+  }
+}
+
+.hk-card {
+  background-color: var(--bg-card);
+  border: var(--border-width) solid var(--border-color);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-card);
+}
+
+.hk-card-lg {
+  background-color: var(--bg-card);
+  border: var(--border-width) solid var(--border-color);
+  border-radius: calc(var(--radius-card) + 0.2rem);
+  box-shadow: var(--shadow-card-lg);
+}
+
+.hk-subtle {
+  background-color: var(--bg-card-subtle);
+  border: 1.5px solid var(--border-subtle);
+  border-radius: 0.85rem;
+}
+
+.hk-btn {
+  border: var(--border-width) solid var(--border-color);
+  border-radius: var(--radius-btn);
+  box-shadow: var(--shadow-btn);
+  transition: transform 0.1s ease, box-shadow 0.15s ease, opacity 0.15s ease;
+  cursor: pointer;
+}
+
+.hk-btn:hover:not(:disabled) {
+  transform: translate(-1px, -1px);
+  box-shadow: var(--shadow-btn-hover);
+}
+
+.hk-btn:active:not(:disabled) {
+  transform: translate(1.5px, 1.5px);
+}
+
+.hk-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.hk-input {
+  background-color: var(--bg-input);
+  color: var(--text-main);
+  border: var(--border-width) solid var(--border-color);
+  border-radius: 0.8rem;
+  outline: none;
+}
+
+.hk-input:focus {
+  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.22);
+}
+
+/* Skin-specific top decorative Hong Kong strip */
+.hk-top-strip {
+  height: 12px;
+  width: 100%;
+}
+
+html[data-skin="cct"] .hk-top-strip {
+  background-color: #10b981;
+  background-image:
+    linear-gradient(45deg, #ecfdf5 25%, transparent 25%),
+    linear-gradient(-45deg, #ecfdf5 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #ecfdf5 75%),
+    linear-gradient(-45deg, transparent 75%, #ecfdf5 75%);
+  background-size: 16px 16px;
+  background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+  border-bottom: 2.5px solid #1e1b18;
+}
+
+html[data-skin="neon"] .hk-top-strip {
+  height: 6px;
+  background: linear-gradient(90deg, #06b6d4 0%, #f43f5e 50%, #fbbf24 100%);
+  box-shadow: 0 0 18px rgba(244, 63, 94, 0.65);
+}
+
+html[data-skin="mtr"] .hk-top-strip {
+  height: 8px;
+  background: linear-gradient(90deg, #003057 0%, #00a3e0 38%, #f7941d 70%, #e60012 100%);
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+@keyframes voiceWave {
+  0%, 100% {
+    transform: scaleY(0.35);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+.animate-voice-wave {
+  animation: voiceWave 0.65s ease-in-out infinite;
+}
+
+@keyframes popIn {
+  0% {
+    opacity: 0;
+    transform: translateY(8px) scale(0.97);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-pop-in {
+  animation: popIn 0.22s ease-out;
+}
