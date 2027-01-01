@@ -258,7 +258,8 @@ async function extractWithGroq(
   groqKey: string,
   text: string,
   systemPrompt: string
-): Promise<AiStructuredOutput> {
+): Promise<{ output: AiStructuredOutput; model: string }> {
+  const model = 'llama-3.3-70b-versatile';
   const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
     method: 'POST',
     headers: {
@@ -266,7 +267,7 @@ async function extractWithGroq(
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({
-      model: 'llama-3.3-70b-versatile',
+      model,
       temperature: 0.15,
       response_format: { type: 'json_object' },
       messages: [
@@ -285,7 +286,7 @@ async function extractWithGroq(
   };
   const content = data.choices?.[0]?.message?.content;
   if (!content) throw new Error('Empty Groq completion');
-  return parseJsonSafe(content);
+  return { output: parseJsonSafe(content), model };
 }
 
 async function extractWithGemini(
@@ -294,7 +295,7 @@ async function extractWithGemini(
   text: string,
   audioBase64?: string,
   audioMimeType?: string
-): Promise<AiStructuredOutput> {
+): Promise<{ output: AiStructuredOutput; model: string }> {
   const parts: Array<Record<string, unknown>> = [];
   if (audioBase64) {
     parts.push({
@@ -336,7 +337,7 @@ async function extractWithGemini(
       };
       const rawText = data.candidates?.[0]?.content?.parts?.[0]?.text;
       if (rawText) {
-        return parseJsonSafe(rawText);
+        return { output: parseJsonSafe(rawText), model };
       }
     } else {
       lastError = `Gemini ${model} HTTP ${res.status}: ${await res.text()}`;
@@ -354,6 +355,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
 
   const supabaseUrl = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').trim();
   const supabaseAnonKey = (process.env.VITE_SUPABASE_ANON_KEY || '').trim();
+  const serviceRoleKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
 
   if (!supabaseUrl || !supabaseAnonKey) {
     sendJson(res, 503, { error: 'Cloud auth not configured yet.' });
@@ -378,15 +380,62 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
     return;
   }
 
+  const userId = userData.user.id;
+  const supabaseAdmin = serviceRoleKey
+    ? createClient(supabaseUrl, serviceRoleKey, {
+        auth: { persistSession: false, autoRefreshToken: false },
+      })
+    : null;
+
   const { data: profile } = await supabaseClient
     .from('profiles')
-    .select('is_approved')
-    .eq('id', userData.user.id)
+    .select('is_approved, is_admin, plan_tier, daily_ai_limit, plan_expires_at')
+    .eq('id', userId)
     .maybeSingle();
 
   if (!profile?.is_approved) {
     sendJson(res, 403, { error: 'Account not approved for AI quota.' });
     return;
+  }
+
+  if (profile.plan_expires_at && new Date(profile.plan_expires_at).getTime() < Date.now()) {
+    sendJson(res, 403, { error: 'Plan expired; switched to local parser.' });
+    return;
+  }
+
+  const hkTodayIso = getHkTodayIso();
+  const isUnlimited =
+    Boolean(profile.is_admin) || profile.plan_tier === 'owner' || profile.plan_tier === 'vip';
+  const dailyLimit = Number(profile.daily_ai_limit ?? 50);
+
+  // Enforce per-user & platform-wide daily AI quota safety caps
+  if (supabaseAdmin) {
+    const [{ count: userUsedToday }, { count: platformUsedToday }, { data: settings }] = await Promise.all([
+      supabaseAdmin
+        .from('ai_usage_logs')
+        .select('id', { count: 'exact', head: true })
+        .eq('user_id', userId)
+        .eq('usage_date', hkTodayIso),
+      supabaseAdmin
+        .from('ai_usage_logs')
+        .select('id', { count: 'exact', head: true })
+        .eq('usage_date', hkTodayIso),
+      supabaseAdmin
+        .from('platform_settings')
+        .select('platform_daily_ai_cap')
+        .eq('id', 1)
+        .maybeSingle(),
+    ]);
+
+    const platformCap = Number(settings?.platform_daily_ai_cap ?? 1200);
+    if (!isUnlimited && (userUsedToday ?? 0) >= dailyLimit) {
+      sendJson(res, 429, { error: 'Daily user AI quota reached; using local parser.' });
+      return;
+    }
+    if (!isUnlimited && (platformUsedToday ?? 0) >= platformCap) {
+      sendJson(res, 429, { error: 'Platform daily AI cap reached; using local parser.' });
+      return;
+    }
   }
 
   let body: ParseRequestBody;
@@ -397,7 +446,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
     return;
   }
 
-  const todayIso = sanitizeDate(body.todayIso, getHkTodayIso());
+  const todayIso = sanitizeDate(body.todayIso, hkTodayIso);
   const categories = Array.isArray(body.categories) ? body.categories : [];
   const languageHint = body.languageHint || 'auto';
   const mascotMuted = Boolean(body.mascotMuted);
@@ -413,10 +462,27 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
   const groqKey = (process.env.GROQ_API_KEY || '').trim();
   const geminiKey = (process.env.GEMINI_API_KEY || '').trim();
   const systemPrompt = buildSystemPrompt(categories, todayIso, mascotMuted);
+  const inputType: 'voice' | 'text' = audioBase64 ? 'voice' : 'text';
+  const estTokens = audioBase64
+    ? Math.max(400, Math.round(audioBase64.length / 60))
+    : Math.max(150, Math.round((systemPrompt.length + inputText.length) / 3));
+
+  const logUsage = async (provider: string, model: string, itemsCount: number) => {
+    if (!supabaseAdmin) return;
+    await supabaseAdmin.from('ai_usage_logs').insert({
+      user_id: userId,
+      provider,
+      model,
+      input_type: inputType,
+      items_parsed: itemsCount,
+      est_tokens: estTokens,
+      usage_date: hkTodayIso,
+    });
+  };
 
   const errors: string[] = [];
 
-  // Path 1: Groq Free Tier (Whisper Large v3 Turbo + Llama 3.3 70B)
+  // Path 1: Groq Free Tier (optional if configured)
   if (groqKey) {
     try {
       let workingText = inputText;
@@ -424,8 +490,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
         workingText = await transcribeWithGroq(groqKey, audioBase64, audioMimeType, languageHint);
       }
       if (workingText) {
-        const parsed = await extractWithGroq(groqKey, workingText, systemPrompt);
-        const normalized = normalizeResult(parsed, workingText, categories, todayIso);
+        const { output, model } = await extractWithGroq(groqKey, workingText, systemPrompt);
+        const normalized = normalizeResult(output, workingText, categories, todayIso);
+        await logUsage('groq', model, normalized.items.length);
         sendJson(res, 200, { provider: 'groq', ...normalized });
         return;
       }
@@ -434,17 +501,18 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
     }
   }
 
-  // Path 2: Google Gemini 2.5 Flash Free Tier (Automatic Multimodal Fallback)
+  // Path 2: Google Gemini 3.5 Flash Free Tier (Multimodal Voice + Text)
   if (geminiKey) {
     try {
-      const parsed = await extractWithGemini(
+      const { output, model } = await extractWithGemini(
         geminiKey,
         systemPrompt,
         inputText,
         audioBase64 || undefined,
         audioMimeType
       );
-      const normalized = normalizeResult(parsed, inputText, categories, todayIso);
+      const normalized = normalizeResult(output, inputText, categories, todayIso);
+      await logUsage('gemini', model, normalized.items.length);
       sendJson(res, 200, { provider: 'gemini', ...normalized });
       return;
     } catch (err) {

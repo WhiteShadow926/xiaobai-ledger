@@ -46,6 +46,14 @@ function safeCompare(a: string, b: string): boolean {
   return timingSafeEqual(bufA, bufB);
 }
 
+function isConfiguredAdminEmail(email: string): boolean {
+  const list = (process.env.ADMIN_EMAILS || '')
+    .split(',')
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+  return list.includes(email.toLowerCase());
+}
+
 export default async function handler(req: VercelRequest, res: VercelResponse): Promise<void> {
   if (req.method !== 'POST') {
     sendJson(res, 405, { error: 'Method not allowed' });
@@ -85,15 +93,24 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
     return;
   }
 
-  const requiredInvite = (process.env.INVITE_CODE || '').trim();
-  if (requiredInvite && !safeCompare(inviteCode.toLowerCase(), requiredInvite.toLowerCase())) {
-    sendJson(res, 403, { error: '邀請碼不正確，請向管理員索取 / Invalid invite code.' });
-    return;
-  }
-
   const supabaseAdmin = createClient(supabaseUrl, serviceRoleKey, {
     auth: { persistSession: false, autoRefreshToken: false },
   });
+
+  // Load dynamic platform settings (managed via Admin Console) with env fallback
+  const { data: settings } = await supabaseAdmin
+    .from('platform_settings')
+    .select('invite_code_required, invite_code, default_plan_tier, default_daily_ai_limit')
+    .eq('id', 1)
+    .maybeSingle();
+
+  const inviteRequired = settings ? Boolean(settings.invite_code_required) : Boolean((process.env.INVITE_CODE || '').trim());
+  const activeInviteCode = (settings?.invite_code || process.env.INVITE_CODE || '').trim();
+
+  if (inviteRequired && activeInviteCode && !safeCompare(inviteCode.toLowerCase(), activeInviteCode.toLowerCase())) {
+    sendJson(res, 403, { error: '邀請碼不正確，請向管理員索取 / Invalid invite code.' });
+    return;
+  }
 
   const { data: created, error: createError } = await supabaseAdmin.auth.admin.createUser({
     email,
@@ -114,12 +131,18 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
   }
 
   const userId = created.user.id;
+  const adminFlag = isConfiguredAdminEmail(email);
+  const planTier = adminFlag ? 'owner' : (settings?.default_plan_tier || 'free_trial');
+  const dailyAiLimit = adminFlag ? 999999 : Number(settings?.default_daily_ai_limit ?? 50);
 
   const { error: profileError } = await supabaseAdmin.from('profiles').upsert(
     {
       id: userId,
       display_name: displayName,
       is_approved: true,
+      is_admin: adminFlag,
+      plan_tier: planTier,
+      daily_ai_limit: dailyAiLimit,
     },
     { onConflict: 'id' }
   );

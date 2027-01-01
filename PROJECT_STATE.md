@@ -20,7 +20,9 @@
   - Analytics dashboard with monthly budget progress bar, SVG donut & daily trend charts, and styled 3-sheet `.xlsx` Excel export.
 - [x] Twice-weekly GitHub Actions Supabase keep-alive workflow (`.github/workflows/supabase-keepalive.yml`).
 - [x] Provisioned dedicated free Supabase project (`hplilsdbffjeqxzqnqsn`, `ap-southeast-1`) & pushed RLS migration across all 5 tables.
-- [x] Configured Vercel & GitHub Secrets (`VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `GEMINI_API_KEY`, `INVITE_CODE`) and deployed live to production.
+- [x] Configured Vercel & GitHub Secrets (`VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `GEMINI_API_KEY`, `INVITE_CODE`, `ADMIN_EMAILS`) and deployed live to production.
+- [x] Extracted custom **HK$10 Coin Lucky Cat** PNG icons (`apple-touch-icon.png`, `icon-192.png`, `icon-512.png`, `favicon-64.png`) for iPhone "Add to Home Screen" & in-app mascot.
+- [x] Added additive zero-data-loss migration (`20270102000000_admin_quotas_and_monetization.sql`), owner-only **Admin & Quota Management Console (`/api/admin/manage`)**, per-user/platform AI quota tracking, and **Monthly + Yearly Expenditure** analytics & full-year Excel export.
 
 ---
 

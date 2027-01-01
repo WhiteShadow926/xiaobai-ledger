@@ -5,9 +5,11 @@ import {
   ListOrdered,
   LogOut,
   MessageCircleHeart,
+  ShieldCheck,
   Volume2,
   VolumeX,
 } from 'lucide-react';
+import { AdminConsoleTab } from './components/AdminConsoleTab';
 import { AnalyticsExportTab } from './components/AnalyticsExportTab';
 import { AuthScreen } from './components/AuthScreen';
 import { ChatLedgerTab } from './components/ChatLedgerTab';
@@ -38,7 +40,7 @@ import type {
   UserProfile,
 } from './types/ledger';
 
-type ActiveTab = 'chat' | 'ledger' | 'analytics';
+type ActiveTab = 'chat' | 'ledger' | 'analytics' | 'admin';
 
 function makeId(): string {
   if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) return crypto.randomUUID();
@@ -611,10 +613,10 @@ export default function App() {
           </div>
         </div>
 
-        {/* 3 Main Feature Tabs */}
+        {/* Main Feature Tabs (Admin Console shown ONLY for Admin accounts) */}
         <div className="max-w-4xl mx-auto px-3 sm:px-5 pb-2.5">
           <div
-            className="grid grid-cols-3 gap-2 p-1 rounded-xl"
+            className={`grid ${profile.isAdmin && !isSandbox ? 'grid-cols-4' : 'grid-cols-3'} gap-1.5 sm:gap-2 p-1 rounded-xl`}
             style={{
               backgroundColor: 'var(--bg-card-subtle)',
               border: '1.5px solid var(--border-subtle)',
@@ -625,6 +627,9 @@ export default function App() {
                 ['chat', t.tabChat, MessageCircleHeart],
                 ['ledger', t.tabLedger, ListOrdered],
                 ['analytics', t.tabAnalytics, BarChart3],
+                ...(profile.isAdmin && !isSandbox
+                  ? ([['admin', lang === 'zh' ? '管理後台' : 'Admin', ShieldCheck]] as const)
+                  : []),
               ] as const
             ).map(([tabId, label, Icon]) => {
               const active = activeTab === tabId;
@@ -633,14 +638,14 @@ export default function App() {
                   key={tabId}
                   type="button"
                   onClick={() => setActiveTab(tabId)}
-                  className="py-2 rounded-lg text-xs sm:text-sm font-black flex items-center justify-center gap-1.5 transition cursor-pointer"
+                  className="py-2 px-1 rounded-lg text-[11px] sm:text-sm font-black flex items-center justify-center gap-1 sm:gap-1.5 transition cursor-pointer"
                   style={{
                     backgroundColor: active ? 'var(--accent-primary)' : 'transparent',
                     color: active ? 'var(--accent-primary-text)' : 'var(--text-muted)',
                   }}
                 >
-                  <Icon className="w-4 h-4" />
-                  <span>{label}</span>
+                  <Icon className="w-4 h-4 shrink-0" />
+                  <span className="truncate">{label}</span>
                 </button>
               );
             })}
@@ -690,6 +695,10 @@ export default function App() {
             onSelectMonth={setSelectedMonth}
             onUpdateBudget={(nextBudget) => syncProfilePatch({ monthlyBudget: nextBudget })}
           />
+        )}
+
+        {activeTab === 'admin' && profile.isAdmin && !isSandbox && (
+          <AdminConsoleTab lang={lang} currentUserId={profile.id} />
         )}
       </main>
 

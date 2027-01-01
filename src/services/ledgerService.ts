@@ -1,6 +1,7 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { getHkTodayIso, STARTER_CATEGORIES } from '../data/hkPreset';
 import type {
+  AdminDashboardResponse,
   AiParseResponse,
   Category,
   ChatMessage,
@@ -8,6 +9,7 @@ import type {
   LanguageHint,
   ParsedDraftItem,
   PaymentMethodId,
+  PlanTier,
   SkinId,
   Transaction,
   UserProfile,
@@ -73,7 +75,15 @@ export function loadSandboxState(): SandboxState {
     if (raw) {
       const parsed = JSON.parse(raw) as SandboxState;
       if (parsed?.profile && Array.isArray(parsed.categories)) {
-        return parsed;
+        return {
+          ...parsed,
+          profile: {
+            ...parsed.profile,
+            isAdmin: Boolean(parsed.profile.isAdmin),
+            planTier: parsed.profile.planTier || 'free_trial',
+            dailyAiLimit: parsed.profile.dailyAiLimit ?? 50,
+          },
+        };
       }
     }
   } catch {
@@ -165,6 +175,9 @@ export function loadSandboxState(): SandboxState {
       mascotMuted: false,
       monthlyBudget: 8000,
       isApproved: true,
+      isAdmin: false,
+      planTier: 'free_trial',
+      dailyAiLimit: 50,
     },
     categories,
     transactions: [tx1, tx2, tx3, tx4],
@@ -303,21 +316,35 @@ export async function loadCloudUserData(userId: string, email: string): Promise<
     saveOfflineQueue(userId, stillQueued);
   }
 
-  const [{ data: txRows }, { data: chatRows }] = await Promise.all([
-    client
+  // Paginated transaction loader (up to 10,000 rows per user) so Yearly & All-Time views stay exact
+  const allTxRows: Array<Record<string, unknown>> = [];
+  const pageSize = 1000;
+  for (let page = 0; page < 10; page += 1) {
+    const from = page * pageSize;
+    const to = from + pageSize - 1;
+    const { data: batch, error: batchErr } = await client
       .from('transactions')
       .select('*')
       .eq('user_id', userId)
       .order('tx_date', { ascending: false })
       .order('created_at', { ascending: false })
-      .limit(1000),
-    client
-      .from('chat_messages')
-      .select('*')
-      .eq('user_id', userId)
-      .order('created_at', { ascending: true })
-      .limit(150),
-  ]);
+      .range(from, to);
+
+    if (batchErr || !batch || batch.length === 0) break;
+    allTxRows.push(...(batch as Array<Record<string, unknown>>));
+    if (batch.length < pageSize) break;
+  }
+
+  const { data: chatRows } = await client
+    .from('chat_messages')
+    .select('*')
+    .eq('user_id', userId)
+    .order('created_at', { ascending: true })
+    .limit(150);
+
+  const validTier = (['owner', 'vip', 'pro', 'free_trial'].includes(prof?.plan_tier)
+    ? prof.plan_tier
+    : 'free_trial') as PlanTier;
 
   const profile: UserProfile = {
     id: userId,
@@ -328,6 +355,10 @@ export async function loadCloudUserData(userId: string, email: string): Promise<
     mascotMuted: Boolean(prof?.mascot_muted),
     monthlyBudget: Number(prof?.monthly_budget ?? 8000),
     isApproved: Boolean(prof?.is_approved),
+    isAdmin: Boolean(prof?.is_admin),
+    planTier: validTier,
+    dailyAiLimit: Number(prof?.daily_ai_limit ?? 50),
+    planExpiresAt: prof?.plan_expires_at ?? null,
   };
 
   const categories: Category[] = (catRows || []).map((r) => ({
@@ -342,23 +373,23 @@ export async function loadCloudUserData(userId: string, email: string): Promise<
     isArchived: Boolean(r.is_archived),
   }));
 
-  const transactions: Transaction[] = (txRows || []).map((r) => ({
-    id: r.id,
-    type: r.type,
-    categoryId: r.category_id,
-    categorySlug: r.category_slug_snapshot,
-    categoryNameZh: r.category_name_zh_snapshot,
-    categoryNameEn: r.category_name_en_snapshot,
-    iconKey: r.icon_key_snapshot,
-    colorHex: r.color_hex_snapshot,
+  const transactions: Transaction[] = allTxRows.map((r) => ({
+    id: String(r.id),
+    type: (r.type === 'income' ? 'income' : 'expense'),
+    categoryId: (r.category_id as string | null) ?? null,
+    categorySlug: String(r.category_slug_snapshot || 'other_expense'),
+    categoryNameZh: String(r.category_name_zh_snapshot || '其他支出'),
+    categoryNameEn: String(r.category_name_en_snapshot || 'Other Expense'),
+    iconKey: String(r.icon_key_snapshot || 'other'),
+    colorHex: String(r.color_hex_snapshot || '#64748B'),
     amount: Number(r.amount),
-    description: r.description,
-    paymentMethod: (r.payment_method || 'octopus') as PaymentMethodId,
-    txDate: r.tx_date,
-    inputMode: (r.input_mode || 'chat') as InputMode,
-    rawInput: r.raw_input ?? undefined,
-    notes: r.notes ?? undefined,
-    createdAt: r.created_at,
+    description: String(r.description || ''),
+    paymentMethod: String(r.payment_method || 'octopus') as PaymentMethodId,
+    txDate: String(r.tx_date),
+    inputMode: String(r.input_mode || 'chat') as InputMode,
+    rawInput: r.raw_input ? String(r.raw_input) : undefined,
+    notes: r.notes ? String(r.notes) : undefined,
+    createdAt: String(r.created_at),
   }));
 
   const chatMessages: ChatMessage[] = (chatRows || []).map((r) => ({
@@ -456,4 +487,46 @@ export function materializeTransactionFromDraft(
     rawInput,
     createdAt: new Date().toISOString(),
   };
+}
+
+// ============================================================================
+// Admin Console API Helpers (strictly verified on server via Admin JWT)
+// ============================================================================
+async function getAuthHeader(): Promise<string> {
+  const client = getSupabaseClient();
+  const session = client ? (await client.auth.getSession()).data.session : null;
+  if (!session?.access_token) throw new Error('Not signed in');
+  return `Bearer ${session.access_token}`;
+}
+
+export async function fetchAdminDashboard(): Promise<AdminDashboardResponse> {
+  const auth = await getAuthHeader();
+  const res = await fetch('/api/admin/manage', {
+    method: 'GET',
+    headers: { Authorization: auth },
+  });
+  const data = (await res.json().catch(() => ({}))) as AdminDashboardResponse & { error?: string };
+  if (!res.ok) {
+    throw new Error(data.error || `HTTP ${res.status}`);
+  }
+  return data;
+}
+
+export async function postAdminAction(
+  payload: Record<string, unknown>
+): Promise<{ ok: boolean; error?: string }> {
+  const auth = await getAuthHeader();
+  const res = await fetch('/api/admin/manage', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: auth,
+    },
+    body: JSON.stringify(payload),
+  });
+  const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+  if (!res.ok || !data.ok) {
+    return { ok: false, error: data.error || `HTTP ${res.status}` };
+  }
+  return { ok: true };
 }

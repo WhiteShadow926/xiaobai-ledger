@@ -11,6 +11,7 @@ import {
 import {
   CATEGORY_COLOR_SWATCHES,
   formatHkd,
+  getHkTodayIso,
   getPaymentLabel,
   PAYMENT_METHODS,
   UI_TEXT,
@@ -28,7 +29,7 @@ interface TransactionsTabProps {
   lang: Lang;
   categories: Category[];
   transactions: Transaction[];
-  selectedMonth: string; // YYYY-MM or 'all'
+  selectedMonth: string; // 'YYYY-MM' | 'year:YYYY' | 'all'
   onSelectMonth: (m: string) => void;
   onAddManual: () => void;
   onEditTransaction: (tx: Transaction) => void;
@@ -68,19 +69,30 @@ export function TransactionsTab({
   const [newCatColor, setNewCatColor] = useState(CATEGORY_COLOR_SWATCHES[0]);
   const [savingCat, setSavingCat] = useState(false);
 
-  const monthOptions = useMemo(() => {
-    const set = new Set<string>();
-    const nowYm = new Date().toISOString().slice(0, 7);
-    set.add(nowYm);
-    transactions.forEach((tx) => set.add(tx.txDate.slice(0, 7)));
-    return [...set].sort((a, b) => b.localeCompare(a));
+  const { yearOptions, monthOptions } = useMemo(() => {
+    const nowIso = getHkTodayIso();
+    const years = new Set<string>([nowIso.slice(0, 4)]);
+    const months = new Set<string>([nowIso.slice(0, 7)]);
+    transactions.forEach((tx) => {
+      years.add(tx.txDate.slice(0, 4));
+      months.add(tx.txDate.slice(0, 7));
+    });
+    return {
+      yearOptions: [...years].sort((a, b) => b.localeCompare(a)),
+      monthOptions: [...months].sort((a, b) => b.localeCompare(a)),
+    };
   }, [transactions]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return transactions
       .filter((tx) => {
-        if (selectedMonth !== 'all' && !tx.txDate.startsWith(selectedMonth)) return false;
+        if (selectedMonth.startsWith('year:')) {
+          const yr = selectedMonth.slice(5);
+          if (!tx.txDate.startsWith(yr)) return false;
+        } else if (selectedMonth !== 'all' && !tx.txDate.startsWith(selectedMonth)) {
+          return false;
+        }
         if (typeFilter !== 'all' && tx.type !== typeFilter) return false;
         if (catFilter !== 'all' && tx.categorySlug !== catFilter) return false;
         if (payFilter !== 'all' && tx.paymentMethod !== payFilter) return false;
@@ -136,25 +148,34 @@ export function TransactionsTab({
       {/* Action & Summary Header */}
       <div className="hk-card p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <select
               value={selectedMonth}
               onChange={(e) => onSelectMonth(e.target.value)}
               className="hk-input px-3 py-1.5 text-sm font-black"
             >
-              <option value="all">{lang === 'zh' ? '全部月份' : 'All Months'}</option>
-              {monthOptions.map((ym) => (
-                <option key={ym} value={ym}>
-                  {ym}
-                </option>
-              ))}
+              <option value="all">{lang === 'zh' ? '全部年份 / 紀錄' : 'All Time'}</option>
+              <optgroup label={lang === 'zh' ? '按年度查看 (全年)' : 'Full Year'}>
+                {yearOptions.map((yr) => (
+                  <option key={`year:${yr}`} value={`year:${yr}`}>
+                    {lang === 'zh' ? `${yr} 全年` : `${yr} Full Year`}
+                  </option>
+                ))}
+              </optgroup>
+              <optgroup label={lang === 'zh' ? '按月份查看' : 'By Month'}>
+                {monthOptions.map((ym) => (
+                  <option key={ym} value={ym}>
+                    {ym}
+                  </option>
+                ))}
+              </optgroup>
             </select>
-            <div className="text-xs font-bold flex items-center gap-2">
+            <div className="text-xs font-black flex items-center gap-2.5">
               <span style={{ color: 'var(--accent-danger)' }}>
-                -{formatHkd(totalExpense)}
+                {t.expense} -{formatHkd(totalExpense)}
               </span>
               <span style={{ color: 'var(--accent-primary)' }}>
-                +{formatHkd(totalIncome)}
+                {t.income} +{formatHkd(totalIncome)}
               </span>
             </div>
           </div>
