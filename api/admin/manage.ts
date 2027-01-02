@@ -14,22 +14,21 @@ type PlanTier = 'owner' | 'vip' | 'pro' | 'free_trial';
 
 interface AdminPostBody {
   action?: 'update_settings' | 'update_user' | 'reset_password' | 'create_user';
-  // update_settings
   inviteCodeRequired?: boolean;
   inviteCode?: string;
   defaultPlanTier?: PlanTier;
   defaultDailyAiLimit?: number;
+  defaultDailyScreenshotLimit?: number;
   platformDailyAiCap?: number;
-  // update_user / reset_password
   userId?: string;
   planTier?: PlanTier;
   dailyAiLimit?: number;
+  dailyScreenshotLimit?: number;
   isApproved?: boolean;
   planExpiresAt?: string | null;
   adminNotes?: string;
   displayName?: string;
   newPassword?: string;
-  // create_user
   email?: string;
   password?: string;
 }
@@ -43,12 +42,8 @@ function sendJson(res: VercelResponse, statusCode: number, payload: unknown): vo
 }
 
 async function readBody(req: VercelRequest): Promise<AdminPostBody> {
-  if (req.body && typeof req.body === 'object') {
-    return req.body as AdminPostBody;
-  }
-  if (typeof req.body === 'string' && req.body.trim()) {
-    return JSON.parse(req.body) as AdminPostBody;
-  }
+  if (req.body && typeof req.body === 'object') return req.body as AdminPostBody;
+  if (typeof req.body === 'string' && req.body.trim()) return JSON.parse(req.body) as AdminPostBody;
   const chunks: Buffer[] = [];
   for await (const chunk of req) {
     chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk);
@@ -123,17 +118,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
     return;
   }
 
-  // Ensure configured admin email is flagged in profiles
   if (!callerProfile?.is_admin && isConfiguredAdminEmail(callerEmail)) {
     await supabaseAdmin
       .from('profiles')
-      .update({ is_admin: true, plan_tier: 'owner', daily_ai_limit: 999999 })
+      .update({ is_admin: true, plan_tier: 'owner', daily_ai_limit: 999999, daily_screenshot_limit: 999999 })
       .eq('id', callerId);
   }
 
-  // ==========================================================================
-  // GET — Platform Summary, AI Quota Telemetry, Settings & Privacy-Safe Users
-  // ==========================================================================
   if (req.method === 'GET') {
     const todayIso = getHkTodayIso();
     const monthPrefix = todayIso.slice(0, 7);
@@ -147,22 +138,25 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
       { data: settingsRow },
       { data: txUserRows },
       { data: aiUsageRows },
+      { data: byokRows },
+      { data: webhookRows },
     ] = await Promise.all([
       supabaseAdmin.auth.admin.listUsers({ page: 1, perPage: 500 }),
       supabaseAdmin
         .from('profiles')
-        .select('id, display_name, is_approved, is_admin, plan_tier, daily_ai_limit, plan_expires_at, admin_notes, updated_at'),
+        .select('id, display_name, is_approved, is_admin, plan_tier, daily_ai_limit, daily_screenshot_limit, plan_expires_at, admin_notes, updated_at'),
       supabaseAdmin
         .from('platform_settings')
-        .select('invite_code_required, invite_code, default_plan_tier, default_daily_ai_limit, platform_daily_ai_cap')
+        .select('invite_code_required, invite_code, default_plan_tier, default_daily_ai_limit, default_daily_screenshot_limit, platform_daily_ai_cap')
         .eq('id', 1)
         .maybeSingle(),
-      // Privacy-by-design: fetch ONLY user_id to count entries per user (never expense descriptions/amounts)
       supabaseAdmin.from('transactions').select('user_id').limit(50000),
       supabaseAdmin
         .from('ai_usage_logs')
-        .select('user_id, input_type, usage_date')
+        .select('user_id, input_type, usage_date, key_source')
         .limit(50000),
+      supabaseAdmin.from('user_ai_keys').select('user_id, provider, is_enabled'),
+      supabaseAdmin.from('user_webhooks').select('user_id, is_enabled, total_triggers, zero_ai_triggers'),
     ]);
 
     if (listUsersErr) {
@@ -171,31 +165,55 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
     }
 
     const profileMap = new Map((profileRows || []).map((p) => [p.id, p]));
+    const byokMap = new Map((byokRows || []).filter((r) => r.is_enabled).map((r) => [r.user_id, r.provider]));
+    const webhookMap = new Map((webhookRows || []).map((w) => [w.user_id, w]));
+
     const txCountByUser = new Map<string, number>();
     for (const row of txUserRows || []) {
       txCountByUser.set(row.user_id, (txCountByUser.get(row.user_id) || 0) + 1);
     }
 
     let aiCallsToday = 0;
+    let aiOwnerCallsToday = 0;
+    let aiByokCallsToday = 0;
     let aiVoiceCallsToday = 0;
     let aiTextCallsToday = 0;
+    let screenshotsToday = 0;
     let aiCallsThisMonth = 0;
     const aiCallsAllTime = (aiUsageRows || []).length;
+
     const aiTodayByUser = new Map<string, number>();
     const aiMonthByUser = new Map<string, number>();
+    const shotsTodayByUser = new Map<string, number>();
 
     for (const log of aiUsageRows || []) {
       const uDate = String(log.usage_date || '');
+      const isByok = log.key_source === 'user_byok';
       if (uDate === todayIso) {
         aiCallsToday += 1;
+        if (isByok) aiByokCallsToday += 1;
+        else aiOwnerCallsToday += 1;
+
         if (log.input_type === 'voice') aiVoiceCallsToday += 1;
-        else aiTextCallsToday += 1;
+        else if (log.input_type === 'screenshot') {
+          screenshotsToday += 1;
+          shotsTodayByUser.set(log.user_id, (shotsTodayByUser.get(log.user_id) || 0) + 1);
+        } else {
+          aiTextCallsToday += 1;
+        }
         aiTodayByUser.set(log.user_id, (aiTodayByUser.get(log.user_id) || 0) + 1);
       }
       if (uDate.startsWith(monthPrefix)) {
         aiCallsThisMonth += 1;
         aiMonthByUser.set(log.user_id, (aiMonthByUser.get(log.user_id) || 0) + 1);
       }
+    }
+
+    let webhookTotalTriggers = 0;
+    let webhookZeroAiTriggers = 0;
+    for (const w of webhookRows || []) {
+      webhookTotalTriggers += Number(w.total_triggers ?? 0);
+      webhookZeroAiTriggers += Number(w.zero_ai_triggers ?? 0);
     }
 
     const authUsers = authUsersData?.users || [];
@@ -214,6 +232,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
         if (nowMs - lastActiveMs <= sevenDaysMs) activeUsers7d += 1;
         if (nowMs - lastActiveMs <= thirtyDaysMs) activeUsers30d += 1;
 
+        const wh = webhookMap.get(u.id);
+
         return {
           id: u.id,
           email: u.email || '',
@@ -224,11 +244,15 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
           isAdmin: Boolean(prof?.is_admin),
           planTier: (prof?.plan_tier || 'free_trial') as PlanTier,
           dailyAiLimit: Number(prof?.daily_ai_limit ?? 50),
+          dailyScreenshotLimit: Number(prof?.daily_screenshot_limit ?? 5),
           planExpiresAt: prof?.plan_expires_at || null,
           adminNotes: prof?.admin_notes || '',
           txCount: txCountByUser.get(u.id) || 0,
           aiUsedToday: aiTodayByUser.get(u.id) || 0,
           aiUsedMonth: aiMonthByUser.get(u.id) || 0,
+          screenshotsUsedToday: shotsTodayByUser.get(u.id) || 0,
+          hasByok: byokMap.has(u.id),
+          webhookEnabled: Boolean(wh?.is_enabled),
         };
       })
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
@@ -241,12 +265,18 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
         approvedUsers,
         activeUsers7d,
         activeUsers30d,
+        byokUsersCount: byokMap.size,
         aiCallsToday,
+        aiOwnerCallsToday,
+        aiByokCallsToday,
         aiVoiceCallsToday,
         aiTextCallsToday,
+        screenshotsToday,
         aiCallsThisMonth,
         aiCallsAllTime,
         platformDailyAiCap,
+        webhookTotalTriggers,
+        webhookZeroAiTriggers,
         totalTransactionsStored: (txUserRows || []).length,
         estimatedDbCapacityLimit: 600000,
         hkTodayIso: todayIso,
@@ -256,6 +286,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
         inviteCode: settingsRow?.invite_code || process.env.INVITE_CODE || 'White',
         defaultPlanTier: (settingsRow?.default_plan_tier || 'free_trial') as PlanTier,
         defaultDailyAiLimit: Number(settingsRow?.default_daily_ai_limit ?? 50),
+        defaultDailyScreenshotLimit: Number(settingsRow?.default_daily_screenshot_limit ?? 5),
         platformDailyAiCap,
       },
       users,
@@ -263,9 +294,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
     return;
   }
 
-  // ==========================================================================
-  // POST — Admin Management Actions
-  // ==========================================================================
   let body: AdminPostBody;
   try {
     body = await readBody(req);
@@ -280,6 +308,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
         ? body.defaultPlanTier
         : 'free_trial';
     const defaultLimit = Math.max(0, Math.min(999999, Math.round(Number(body.defaultDailyAiLimit ?? 50))));
+    const defaultShotLimit = Math.max(0, Math.min(999999, Math.round(Number(body.defaultDailyScreenshotLimit ?? 5))));
     const platformCap = Math.max(10, Math.min(100000, Math.round(Number(body.platformDailyAiCap ?? 1200))));
     const inviteCode = (body.inviteCode || '').trim() || 'White';
 
@@ -290,6 +319,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
         invite_code: inviteCode,
         default_plan_tier: tier,
         default_daily_ai_limit: defaultLimit,
+        default_daily_screenshot_limit: defaultShotLimit,
         platform_daily_ai_cap: platformCap,
         updated_at: new Date().toISOString(),
       },
@@ -312,11 +342,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
     }
 
     const patch: Record<string, unknown> = { updated_at: new Date().toISOString() };
-    if (body.planTier && VALID_TIERS.has(body.planTier)) {
-      patch.plan_tier = body.planTier;
-    }
+    if (body.planTier && VALID_TIERS.has(body.planTier)) patch.plan_tier = body.planTier;
     if (body.dailyAiLimit !== undefined) {
       patch.daily_ai_limit = Math.max(0, Math.min(999999, Math.round(Number(body.dailyAiLimit))));
+    }
+    if (body.dailyScreenshotLimit !== undefined) {
+      patch.daily_screenshot_limit = Math.max(0, Math.min(999999, Math.round(Number(body.dailyScreenshotLimit))));
     }
     if (body.isApproved !== undefined) {
       if (targetId === callerId && !body.isApproved) {
@@ -369,6 +400,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
     const planTier: PlanTier =
       body.planTier && VALID_TIERS.has(body.planTier) ? body.planTier : 'free_trial';
     const dailyAiLimit = Math.max(0, Math.min(999999, Math.round(Number(body.dailyAiLimit ?? 50))));
+    const dailyScreenshotLimit = Math.max(0, Math.min(999999, Math.round(Number(body.dailyScreenshotLimit ?? 5))));
 
     if (!email || !email.includes('@') || password.length < 6) {
       sendJson(res, 400, { error: '請填寫有效電郵及最少 6 位密碼 / Provide valid email and 6+ char password.' });
@@ -395,6 +427,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
         is_admin: false,
         plan_tier: planTier,
         daily_ai_limit: dailyAiLimit,
+        daily_screenshot_limit: dailyScreenshotLimit,
         admin_notes: (body.adminNotes || '').slice(0, 300),
       },
       { onConflict: 'id' }

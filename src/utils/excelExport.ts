@@ -69,13 +69,21 @@ export function exportLedgerToExcel(opts: ExcelExportOptions): void {
         ? lang === 'zh'
           ? '語音'
           : 'Voice'
-        : tx.inputMode === 'chat'
+        : tx.inputMode === 'webhook'
           ? lang === 'zh'
-            ? '對話'
-            : 'Chat'
-          : lang === 'zh'
-            ? '手動'
-            : 'Manual',
+            ? '手機自動'
+            : 'Auto-Tap'
+          : tx.inputMode === 'screenshot'
+            ? lang === 'zh'
+              ? '截圖'
+              : 'Screenshot'
+            : tx.inputMode === 'chat'
+              ? lang === 'zh'
+                ? '對話'
+                : 'Chat'
+              : lang === 'zh'
+                ? '手動'
+                : 'Manual',
       tx.rawInput || '',
       tx.notes || '',
     ]),

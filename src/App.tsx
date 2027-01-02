@@ -8,7 +8,9 @@ import {
   ShieldCheck,
   Volume2,
   VolumeX,
+  Zap,
 } from 'lucide-react';
+import { AddOnsModal } from './components/AddOnsModal';
 import { AdminConsoleTab } from './components/AdminConsoleTab';
 import { AnalyticsExportTab } from './components/AnalyticsExportTab';
 import { AuthScreen } from './components/AuthScreen';
@@ -68,6 +70,7 @@ export default function App() {
   const [selectedMonth, setSelectedMonth] = useState<string>(getHkTodayIso().slice(0, 7));
   const [processingChat, setProcessingChat] = useState(false);
   const [editingTx, setEditingTx] = useState<Transaction | null | 'new'>(null);
+  const [showAddOns, setShowAddOns] = useState(false);
 
   // Sync HTML data-skin attribute for instant zero-flash theme switching
   useEffect(() => {
@@ -273,15 +276,98 @@ export default function App() {
       await persistChatMessage({
         id: makeId(),
         role: 'assistant',
-        content: lang === 'zh' ? parsed.mascotReplyZh : parsed.mascotReplyEn,
+        content:
+          (lang === 'zh' ? parsed.mascotReplyZh : parsed.mascotReplyEn) +
+          (parsed.quotaNotice ? `\n(${parsed.quotaNotice})` : ''),
         inputMode: mode,
         provider: parsed.provider,
+        keySource: parsed.keySource,
         transactionIds: createdTxs.map((tx) => tx.id),
         createdAt: new Date().toISOString(),
       });
     } finally {
       setProcessingChat(false);
     }
+  }
+
+  async function handleChatImageSubmit(
+    imageBase64: string,
+    imageMimeType: string,
+    sizeKb: number
+  ) {
+    if (!profile) return;
+    setProcessingChat(true);
+    try {
+      await persistChatMessage({
+        id: makeId(),
+        role: 'user',
+        content:
+          lang === 'zh'
+            ? `已上傳付款截圖（已壓縮至 ${sizeKb} KB，不儲存原圖）`
+            : `Uploaded payment screenshot (${sizeKb} KB compressed, RAM-only)`,
+        inputMode: 'screenshot',
+        transactionIds: [],
+        createdAt: new Date().toISOString(),
+      });
+
+      const parsed = await parseInputWithAiOrFallback({
+        imageBase64,
+        imageMimeType,
+        languageHint: 'auto',
+        categories,
+        mascotMuted: profile.mascotMuted,
+        isSandbox,
+      });
+
+      // Smart duplicate guard against existing same-day + amount + description entries
+      let skippedDuplicates = 0;
+      const freshItems = parsed.items.filter((draft) => {
+        const normDesc = draft.description.toLowerCase().trim();
+        const isDup = transactions.some(
+          (tx) =>
+            tx.txDate === draft.txDate &&
+            Math.abs(tx.amount - draft.amount) < 0.01 &&
+            tx.description.toLowerCase().trim() === normDesc
+        );
+        if (isDup) skippedDuplicates += 1;
+        return !isDup;
+      });
+
+      const createdTxs = freshItems.map((item) =>
+        materializeTransactionFromDraft(item, categories, 'screenshot', parsed.transcript)
+      );
+      await persistNewTransactions(createdTxs);
+
+      const baseReply = lang === 'zh' ? parsed.mascotReplyZh : parsed.mascotReplyEn;
+      const dupSuffix =
+        skippedDuplicates > 0
+          ? lang === 'zh'
+            ? `（已自動略過 ${skippedDuplicates} 筆重複紀錄）`
+            : ` (Auto-skipped ${skippedDuplicates} duplicate item(s))`
+          : '';
+
+      await persistChatMessage({
+        id: makeId(),
+        role: 'assistant',
+        content: `${baseReply}${dupSuffix}`,
+        inputMode: 'screenshot',
+        provider: parsed.provider,
+        keySource: parsed.keySource,
+        transactionIds: createdTxs.map((tx) => tx.id),
+        createdAt: new Date().toISOString(),
+      });
+    } finally {
+      setProcessingChat(false);
+    }
+  }
+
+  async function reloadCloudNow() {
+    if (!profile || isSandbox || !isCloudConfigured()) return;
+    const data = await loadCloudUserData(profile.id, profile.email);
+    setProfile(data.profile);
+    setCategories(data.categories);
+    setTransactions(data.transactions);
+    setChatMessages(data.chatMessages);
   }
 
   async function handleChatAudioSubmit(
@@ -324,6 +410,7 @@ export default function App() {
         content: lang === 'zh' ? parsed.mascotReplyZh : parsed.mascotReplyEn,
         inputMode: 'voice',
         provider: parsed.provider,
+        keySource: parsed.keySource,
         transactionIds: createdTxs.map((tx) => tx.id),
         createdAt: new Date().toISOString(),
       });
@@ -575,6 +662,22 @@ export default function App() {
               ))}
             </div>
 
+            {!isSandbox && (
+              <button
+                type="button"
+                onClick={() => setShowAddOns(true)}
+                className="hk-btn px-2.5 py-1 text-xs font-black inline-flex items-center gap-1"
+                style={{
+                  backgroundColor: 'var(--accent-warn)',
+                  color: 'var(--accent-warn-text)',
+                }}
+                title={lang === 'zh' ? '手機拍卡自動記賬 & 自備 AI 密鑰' : 'Phone Auto-Record & Own AI Key'}
+              >
+                <Zap className="w-3.5 h-3.5" />
+                <span>{lang === 'zh' ? '自動記賬' : 'Auto-Link'}</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => void syncProfilePatch({ mascotMuted: !profile.mascotMuted })}
@@ -665,6 +768,7 @@ export default function App() {
             processing={processingChat}
             onSubmitText={handleChatTextSubmit}
             onSubmitAudio={handleChatAudioSubmit}
+            onSubmitImage={handleChatImageSubmit}
             onEditTransaction={(tx) => setEditingTx(tx)}
             onDeleteTransaction={(id) => void handleDeleteTransaction(id)}
           />
@@ -710,6 +814,15 @@ export default function App() {
           initial={editingTx === 'new' ? null : editingTx}
           onClose={() => setEditingTx(null)}
           onSave={(payload) => void handleSaveTransactionModal(payload)}
+        />
+      )}
+
+      {/* Optional Phone Auto-Record & BYOK Add-Ons Modal */}
+      {showAddOns && !isSandbox && (
+        <AddOnsModal
+          lang={lang}
+          onClose={() => setShowAddOns(false)}
+          onDataMutated={reloadCloudNow}
         />
       )}
     </div>

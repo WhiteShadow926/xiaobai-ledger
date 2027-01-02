@@ -23,6 +23,8 @@
 - [x] Configured Vercel & GitHub Secrets (`VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `GEMINI_API_KEY`, `INVITE_CODE`, `ADMIN_EMAILS`) and deployed live to production.
 - [x] Extracted custom **HK$10 Coin Lucky Cat** PNG icons (`apple-touch-icon.png`, `icon-192.png`, `icon-512.png`, `favicon-64.png`) for iPhone "Add to Home Screen" & in-app mascot.
 - [x] Added additive zero-data-loss migration (`20270102000000_admin_quotas_and_monetization.sql`), owner-only **Admin & Quota Management Console (`/api/admin/manage`)**, per-user/platform AI quota tracking, and **Monthly + Yearly Expenditure** analytics & full-year Excel export.
+- [x] Locked **`v1.1.0`** baseline snapshot (`af12c34`, Git tag + `release/v1.1.0` branch + GitHub Release) and added `VERSION_MANAGER.bat` + Admin Version Control Center for 1-click zero-data-loss rollbacks.
+- [x] Deployed **`v1.2.0`** additive update (`20270102010000_auto_record_byok_and_screenshots.sql`): optional **Phone Auto-Record (`⚡ 自動記賬` via `/api/webhook/ingest` 3-Tier Zero-AI-First engine)** with iOS & Android guides, client-compressed **Screenshot Scan (`📷`)** with duplicate guard & daily cap, and encrypted optional **Bring Your Own AI Key (`🔑 BYOK`)**.
 
 ---
 

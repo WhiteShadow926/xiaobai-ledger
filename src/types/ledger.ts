@@ -1,9 +1,9 @@
 export type SkinId = 'cct' | 'neon' | 'mtr';
 export type Lang = 'zh' | 'en';
 export type TransactionType = 'expense' | 'income';
-export type InputMode = 'chat' | 'voice' | 'manual';
+export type InputMode = 'chat' | 'voice' | 'manual' | 'webhook' | 'screenshot';
 export type LanguageHint = 'auto' | 'yue' | 'cmn' | 'en';
-export type AiProvider = 'groq' | 'gemini' | 'local';
+export type AiProvider = 'groq' | 'gemini' | 'byok_openai' | 'local';
 export type PlanTier = 'owner' | 'vip' | 'pro' | 'free_trial';
 
 export type PaymentMethodId =
@@ -28,6 +28,7 @@ export interface UserProfile {
   isAdmin: boolean;
   planTier: PlanTier;
   dailyAiLimit: number;
+  dailyScreenshotLimit: number;
   planExpiresAt?: string | null;
 }
 
@@ -69,6 +70,7 @@ export interface ChatMessage {
   content: string;
   inputMode: InputMode;
   provider?: AiProvider;
+  keySource?: 'platform' | 'user_byok';
   transactionIds: string[];
   createdAt: string;
 }
@@ -84,10 +86,48 @@ export interface ParsedDraftItem {
 
 export interface AiParseResponse {
   provider: AiProvider;
+  keySource?: 'platform' | 'user_byok';
   transcript: string;
   mascotReplyZh: string;
   mascotReplyEn: string;
   items: ParsedDraftItem[];
+  quotaNotice?: string;
+}
+
+export interface AddOnConfigResponse {
+  webhook: {
+    enabled: boolean;
+    token: string | null;
+    tokenPreview: string | null;
+    totalTriggers: number;
+    zeroAiTriggers: number;
+    lastTriggeredAt: string | null;
+  };
+  byok: {
+    enabled: boolean;
+    provider: 'gemini' | 'openai_compat' | null;
+    keyPreview: string | null;
+    baseUrl: string | null;
+    modelName: string | null;
+    lastTestedAt: string | null;
+  };
+  quotas: {
+    aiUsedToday: number;
+    dailyAiLimit: number;
+    screenshotsUsedToday: number;
+    dailyScreenshotLimit: number;
+    isUnlimited: boolean;
+  };
+  recentAutoLogs: Array<{
+    id: string;
+    description: string;
+    amount: number;
+    categoryNameZh: string;
+    categoryNameEn: string;
+    paymentMethod: PaymentMethodId;
+    txDate: string;
+    createdAt: string;
+  }>;
 }
 
 export interface PlatformSettings {
@@ -95,6 +135,7 @@ export interface PlatformSettings {
   inviteCode: string;
   defaultPlanTier: PlanTier;
   defaultDailyAiLimit: number;
+  defaultDailyScreenshotLimit: number;
   platformDailyAiCap: number;
 }
 
@@ -108,11 +149,15 @@ export interface AdminUserRecord {
   isAdmin: boolean;
   planTier: PlanTier;
   dailyAiLimit: number;
+  dailyScreenshotLimit: number;
   planExpiresAt: string | null;
   adminNotes: string;
   txCount: number;
   aiUsedToday: number;
   aiUsedMonth: number;
+  screenshotsUsedToday: number;
+  hasByok: boolean;
+  webhookEnabled: boolean;
 }
 
 export interface AdminDashboardResponse {
@@ -121,12 +166,18 @@ export interface AdminDashboardResponse {
     approvedUsers: number;
     activeUsers7d: number;
     activeUsers30d: number;
+    byokUsersCount: number;
     aiCallsToday: number;
+    aiOwnerCallsToday: number;
+    aiByokCallsToday: number;
     aiVoiceCallsToday: number;
     aiTextCallsToday: number;
+    screenshotsToday: number;
     aiCallsThisMonth: number;
     aiCallsAllTime: number;
     platformDailyAiCap: number;
+    webhookTotalTriggers: number;
+    webhookZeroAiTriggers: number;
     totalTransactionsStored: number;
     estimatedDbCapacityLimit: number;
     hkTodayIso: string;

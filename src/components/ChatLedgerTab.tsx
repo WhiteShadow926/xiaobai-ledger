@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Camera,
   Edit3,
   HelpCircle,
   Keyboard,
@@ -17,6 +18,7 @@ import type {
   LanguageHint,
   Transaction,
 } from '../types/ledger';
+import { compressScreenshotToJpeg } from '../utils/imageCompressor';
 import { CategoryIcon, XiaoBaiMascot } from './HkIcons';
 
 interface ChatLedgerTabProps {
@@ -28,6 +30,7 @@ interface ChatLedgerTabProps {
   processing: boolean;
   onSubmitText: (text: string, mode: 'chat' | 'voice') => Promise<void>;
   onSubmitAudio: (audioBase64: string, mimeType: string, languageHint: LanguageHint) => Promise<void>;
+  onSubmitImage: (imageBase64: string, mimeType: string, sizeKb: number) => Promise<void>;
   onEditTransaction: (tx: Transaction) => void;
   onDeleteTransaction: (txId: string) => void;
 }
@@ -73,6 +76,7 @@ export function ChatLedgerTab({
   processing,
   onSubmitText,
   onSubmitAudio,
+  onSubmitImage,
   onEditTransaction,
   onDeleteTransaction,
 }: ChatLedgerTabProps) {
@@ -94,6 +98,24 @@ export function ChatLedgerTab({
   const cancelledRef = useRef(false);
   const timerRef = useRef<number | null>(null);
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  async function handleImagePicked(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || processing) return;
+    setVoiceError('');
+    try {
+      const compressed = await compressScreenshotToJpeg(file, 1024, 0.72);
+      await onSubmitImage(compressed.base64, compressed.mimeType, compressed.sizeKb);
+    } catch {
+      setVoiceError(
+        lang === 'zh'
+          ? '圖片讀取失敗，請重試選擇 PNG/JPG 截圖。'
+          : 'Failed to read image; please try a PNG or JPG screenshot.'
+      );
+    }
+  }
 
   const txById = new Map(transactions.map((tx) => [tx.id, tx]));
 
@@ -298,6 +320,12 @@ export function ChatLedgerTab({
                       {lang === 'zh' ? '語音' : 'Voice'}
                     </span>
                   )}
+                  {msg.inputMode === 'screenshot' && (
+                    <span className="inline-flex items-center gap-1 text-[11px] opacity-80 mr-1.5">
+                      <Camera className="w-3 h-3" />
+                      {lang === 'zh' ? '截圖' : 'Screenshot'}
+                    </span>
+                  )}
                   {msg.content}
                 </div>
               </div>
@@ -319,10 +347,17 @@ export function ChatLedgerTab({
                             ? 'Groq Whisper + Llama AI'
                             : msg.provider === 'gemini'
                               ? 'Gemini 3.5 Flash AI'
-                              : lang === 'zh'
-                                ? '港式本地智能分析'
-                                : 'Local HK Smart Parser'}
+                              : msg.provider === 'byok_openai'
+                                ? 'Custom BYOK AI'
+                                : lang === 'zh'
+                                  ? '港式本地智能分析'
+                                  : 'Local HK Smart Parser'}
                         </span>
+                        {msg.keySource === 'user_byok' && (
+                          <span className="ml-1 px-1.5 py-0.2 rounded bg-emerald-500/20 text-emerald-700 dark:text-emerald-300">
+                            🔑 {lang === 'zh' ? '個人密鑰' : 'Own Key'}
+                          </span>
+                        )}
                       </div>
                     )}
                   </div>
@@ -491,6 +526,24 @@ export function ChatLedgerTab({
             title={inputMode === 'keyboard' ? '切換語音模式' : '切換鍵盤模式'}
           >
             {inputMode === 'keyboard' ? <Mic className="w-5 h-5" /> : <Keyboard className="w-5 h-5" />}
+          </button>
+
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/*"
+            className="hidden"
+            onChange={(e) => void handleImagePicked(e)}
+          />
+          <button
+            type="button"
+            disabled={processing || recording}
+            onClick={() => fileInputRef.current?.click()}
+            className="hk-btn w-11 h-11 shrink-0 flex items-center justify-center"
+            style={{ backgroundColor: 'var(--bg-card-subtle)', color: 'var(--text-main)' }}
+            title={lang === 'zh' ? '上傳付款截圖自動記賬' : 'Scan Payment Screenshot'}
+          >
+            <Camera className="w-5 h-5" />
           </button>
 
           {inputMode === 'keyboard' ? (

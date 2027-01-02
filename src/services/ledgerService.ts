@@ -1,6 +1,7 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { getHkTodayIso, STARTER_CATEGORIES } from '../data/hkPreset';
 import type {
+  AddOnConfigResponse,
   AdminDashboardResponse,
   AiParseResponse,
   Category,
@@ -82,6 +83,7 @@ export function loadSandboxState(): SandboxState {
             isAdmin: Boolean(parsed.profile.isAdmin),
             planTier: parsed.profile.planTier || 'free_trial',
             dailyAiLimit: parsed.profile.dailyAiLimit ?? 50,
+            dailyScreenshotLimit: parsed.profile.dailyScreenshotLimit ?? 5,
           },
         };
       }
@@ -178,6 +180,7 @@ export function loadSandboxState(): SandboxState {
       isAdmin: false,
       planTier: 'free_trial',
       dailyAiLimit: 50,
+      dailyScreenshotLimit: 5,
     },
     categories,
     transactions: [tx1, tx2, tx3, tx4],
@@ -288,7 +291,6 @@ export async function loadCloudUserData(userId: string, email: string): Promise<
     catRows = seeded.data || [];
   }
 
-  // Flush any offline queued transactions first so zero data is ever lost
   const queued = loadOfflineQueue(userId);
   if (queued.length > 0) {
     const stillQueued: Transaction[] = [];
@@ -316,7 +318,6 @@ export async function loadCloudUserData(userId: string, email: string): Promise<
     saveOfflineQueue(userId, stillQueued);
   }
 
-  // Paginated transaction loader (up to 10,000 rows per user) so Yearly & All-Time views stay exact
   const allTxRows: Array<Record<string, unknown>> = [];
   const pageSize = 1000;
   for (let page = 0; page < 10; page += 1) {
@@ -358,6 +359,7 @@ export async function loadCloudUserData(userId: string, email: string): Promise<
     isAdmin: Boolean(prof?.is_admin),
     planTier: validTier,
     dailyAiLimit: Number(prof?.daily_ai_limit ?? 50),
+    dailyScreenshotLimit: Number(prof?.daily_screenshot_limit ?? 5),
     planExpiresAt: prof?.plan_expires_at ?? null,
   };
 
@@ -375,7 +377,7 @@ export async function loadCloudUserData(userId: string, email: string): Promise<
 
   const transactions: Transaction[] = allTxRows.map((r) => ({
     id: String(r.id),
-    type: (r.type === 'income' ? 'income' : 'expense'),
+    type: r.type === 'income' ? 'income' : 'expense',
     categoryId: (r.category_id as string | null) ?? null,
     categorySlug: String(r.category_slug_snapshot || 'other_expense'),
     categoryNameZh: String(r.category_name_zh_snapshot || '其他支出'),
@@ -409,6 +411,8 @@ export async function parseInputWithAiOrFallback(params: {
   text?: string;
   audioBase64?: string;
   audioMimeType?: string;
+  imageBase64?: string;
+  imageMimeType?: string;
   languageHint: LanguageHint;
   categories: Category[];
   mascotMuted: boolean;
@@ -431,6 +435,8 @@ export async function parseInputWithAiOrFallback(params: {
             text: params.text,
             audioBase64: params.audioBase64,
             audioMimeType: params.audioMimeType,
+            imageBase64: params.imageBase64,
+            imageMimeType: params.imageMimeType,
             languageHint: params.languageHint,
             todayIso,
             mascotMuted: params.mascotMuted,
@@ -444,16 +450,49 @@ export async function parseInputWithAiOrFallback(params: {
               })),
           }),
         });
-        if (res.ok) {
-          const data = (await res.json()) as AiParseResponse;
-          if (data && Array.isArray(data.items)) {
-            return data;
-          }
+        const data = (await res.json().catch(() => ({}))) as AiParseResponse & { error?: string };
+        if (res.ok && Array.isArray(data.items)) {
+          return data;
+        }
+        if (params.imageBase64) {
+          return {
+            provider: 'local',
+            transcript: '截圖掃描',
+            mascotReplyZh: data.error || '截圖解析暫時未能完成，請稍後再試或改用打字／自備免費 Gemini Key。',
+            mascotReplyEn: data.error || 'Screenshot scan unavailable right now. Try text or link your own free Gemini key.',
+            items: [],
+            quotaNotice: data.error,
+          };
+        }
+        if (res.status === 429 && data.error) {
+          const localRes = parseExpensesLocally(params.text || '', params.categories, todayIso, params.mascotMuted);
+          return {
+            ...localRes,
+            quotaNotice: data.error,
+          };
         }
       } catch {
-        // Fall through to local smart HK parser
+        if (params.imageBase64) {
+          return {
+            provider: 'local',
+            transcript: '截圖掃描',
+            mascotReplyZh: '網絡連線異常，未能上傳截圖分析，請稍後再試。',
+            mascotReplyEn: 'Network error while uploading screenshot.',
+            items: [],
+          };
+        }
       }
     }
+  }
+
+  if (params.imageBase64) {
+    return {
+      provider: 'local',
+      transcript: '截圖掃描',
+      mascotReplyZh: '截圖 AI 識單需要雲端登入模式。',
+      mascotReplyEn: 'Screenshot AI scanning requires a signed-in cloud account.',
+      items: [],
+    };
   }
 
   return parseExpensesLocally(params.text || '', params.categories, todayIso, params.mascotMuted);
@@ -489,9 +528,6 @@ export function materializeTransactionFromDraft(
   };
 }
 
-// ============================================================================
-// Admin Console API Helpers (strictly verified on server via Admin JWT)
-// ============================================================================
 async function getAuthHeader(): Promise<string> {
   const client = getSupabaseClient();
   const session = client ? (await client.auth.getSession()).data.session : null;
@@ -506,9 +542,7 @@ export async function fetchAdminDashboard(): Promise<AdminDashboardResponse> {
     headers: { Authorization: auth },
   });
   const data = (await res.json().catch(() => ({}))) as AdminDashboardResponse & { error?: string };
-  if (!res.ok) {
-    throw new Error(data.error || `HTTP ${res.status}`);
-  }
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
   return data;
 }
 
@@ -518,15 +552,35 @@ export async function postAdminAction(
   const auth = await getAuthHeader();
   const res = await fetch('/api/admin/manage', {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: auth,
-    },
+    headers: { 'Content-Type': 'application/json', Authorization: auth },
     body: JSON.stringify(payload),
   });
   const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
-  if (!res.ok || !data.ok) {
-    return { ok: false, error: data.error || `HTTP ${res.status}` };
-  }
+  if (!res.ok || !data.ok) return { ok: false, error: data.error || `HTTP ${res.status}` };
   return { ok: true };
+}
+
+export async function fetchAddOnConfig(): Promise<AddOnConfigResponse> {
+  const auth = await getAuthHeader();
+  const res = await fetch('/api/addons/config', {
+    method: 'GET',
+    headers: { Authorization: auth },
+  });
+  const data = (await res.json().catch(() => ({}))) as AddOnConfigResponse & { error?: string };
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data;
+}
+
+export async function postAddOnAction(
+  payload: Record<string, unknown>
+): Promise<{ ok: boolean; error?: string; token?: string }> {
+  const auth = await getAuthHeader();
+  const res = await fetch('/api/addons/config', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: auth },
+    body: JSON.stringify(payload),
+  });
+  const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string; token?: string };
+  if (!res.ok || !data.ok) return { ok: false, error: data.error || `HTTP ${res.status}` };
+  return { ok: true, token: data.token };
 }

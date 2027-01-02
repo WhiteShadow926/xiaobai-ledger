@@ -100,7 +100,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
   // Load dynamic platform settings (managed via Admin Console) with env fallback
   const { data: settings } = await supabaseAdmin
     .from('platform_settings')
-    .select('invite_code_required, invite_code, default_plan_tier, default_daily_ai_limit')
+    .select('invite_code_required, invite_code, default_plan_tier, default_daily_ai_limit, default_daily_screenshot_limit')
     .eq('id', 1)
     .maybeSingle();
 
@@ -134,6 +134,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
   const adminFlag = isConfiguredAdminEmail(email);
   const planTier = adminFlag ? 'owner' : (settings?.default_plan_tier || 'free_trial');
   const dailyAiLimit = adminFlag ? 999999 : Number(settings?.default_daily_ai_limit ?? 50);
+  const dailyScreenshotLimit = adminFlag ? 999999 : Number(settings?.default_daily_screenshot_limit ?? 5);
 
   const { error: profileError } = await supabaseAdmin.from('profiles').upsert(
     {
@@ -143,6 +144,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
       is_admin: adminFlag,
       plan_tier: planTier,
       daily_ai_limit: dailyAiLimit,
+      daily_screenshot_limit: dailyScreenshotLimit,
     },
     { onConflict: 'id' }
   );

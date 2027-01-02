@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createClient } from '@supabase/supabase-js';
+import { decryptSecret } from '../_crypto';
 
 interface VercelRequest extends IncomingMessage {
   body?: unknown;
@@ -21,6 +22,8 @@ interface ParseRequestBody {
   text?: string;
   audioBase64?: string;
   audioMimeType?: string;
+  imageBase64?: string;
+  imageMimeType?: string;
   languageHint?: 'auto' | 'yue' | 'cmn' | 'en';
   todayIso?: string;
   categories?: CategoryRef[];
@@ -70,12 +73,8 @@ function sendJson(res: VercelResponse, statusCode: number, payload: unknown): vo
 }
 
 async function readBody(req: VercelRequest): Promise<ParseRequestBody> {
-  if (req.body && typeof req.body === 'object') {
-    return req.body as ParseRequestBody;
-  }
-  if (typeof req.body === 'string' && req.body.trim()) {
-    return JSON.parse(req.body) as ParseRequestBody;
-  }
+  if (req.body && typeof req.body === 'object') return req.body as ParseRequestBody;
+  if (typeof req.body === 'string' && req.body.trim()) return JSON.parse(req.body) as ParseRequestBody;
   const chunks: Buffer[] = [];
   for await (const chunk of req) {
     chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk);
@@ -106,21 +105,19 @@ function buildSystemPrompt(categories: CategoryRef[], todayIso: string, mascotMu
 Today's Hong Kong date is ${todayIso}.
 
 TASK:
-Parse the user's natural Hong Kong Cantonese (廣東話), Putonghua (普通話), English, or mixed code-switching message into one or more structured financial transactions.
+Parse the user's Hong Kong Cantonese (廣東話), Putonghua (普通話), English text, voice audio, OR payment/receipt screenshot (e.g., Octopus App history, PayMe, FPS, AlipayHK, credit card statement, paper receipt) into structured financial transactions.
 
 RULES:
-1. Split multi-item sentences into separate objects in "items" (e.g. "朝早食茶記45蚊，搭港鐵12.5，尋晚打邊爐320用PayMe" -> 3 separate items).
+1. Extract EVERY individual spending or income transaction visible/mentioned into separate objects in "items".
 2. Understand HK slang & numerals: 蚊/元/塊/$ = HKD, 一嚿水 = 100, 兩嚿水 = 200, 半嚿 = 50, 一草 = 10.
-3. Resolve relative dates relative to ${todayIso}: 今日/今天/today = ${todayIso}; 尋日/尋晚/琴日/昨天/yesterday = -1 day; 前日/前天 = -2 days.
-4. Distinguish "expense" vs "income" (出糧/人工/薪金/獎金/花紅/收返/退稅/salary/bonus/income -> "income").
+3. Resolve relative dates relative to ${todayIso} (今日/today = ${todayIso}; 尋日/尋晚/yesterday = -1 day; 前日 = -2 days). On screenshots, read each row's exact date if shown (defaulting to ${todayIso} if omitted).
+4. Distinguish "expense" vs "income" (出糧/人工/薪金/獎金/退款/增值/top-up is NOT an expense; skip balance/subtotal headers on receipts!).
 5. Map "categorySlug" strictly to one of these user categories:
 ${catList}
 6. Map "paymentMethod" strictly to one of: octopus, payme, fps, alipay_hk, wechat_pay_hk, credit_card, cash, bank_transfer.
-   - If the user says 八達通/MTR/地鐵/巴士/小巴 and doesn't specify another method, default to "octopus".
-   - Otherwise default to "cash" or "credit_card" if mentioned, or "octopus" if unspecified.
 7. Output STRICT JSON ONLY (no markdown fences) matching this exact schema:
 {
-  "transcript": "verbatim cleaned text of what the user said/wrote",
+  "transcript": "brief summary or verbatim transcript of what was read",
   "mascotReplyZh": "${mascotMuted ? '已記賬。' : 'short witty friendly HK Cantonese reply under 35 characters'}",
   "mascotReplyEn": "${mascotMuted ? 'Logged.' : 'short witty friendly HK English reply under 16 words'}",
   "items": [
@@ -179,7 +176,8 @@ function normalizeResult(
         ? entry.paymentMethod
         : 'octopus';
 
-    const description = String(entry.description || '').trim() || (txType === 'income' ? '收入' : '日常消費');
+    const description =
+      String(entry.description || '').trim() || (txType === 'income' ? '收入' : '日常消費');
 
     items.push({
       type: txType,
@@ -208,62 +206,18 @@ function parseJsonSafe(rawText: string): AiStructuredOutput {
   return JSON.parse(cleaned) as AiStructuredOutput;
 }
 
-async function transcribeWithGroq(
-  groqKey: string,
-  audioBase64: string,
-  audioMimeType: string,
-  languageHint: 'auto' | 'yue' | 'cmn' | 'en'
-): Promise<string> {
-  const ext = audioMimeType.includes('mp4')
-    ? 'm4a'
-    : audioMimeType.includes('ogg')
-      ? 'ogg'
-      : audioMimeType.includes('wav')
-        ? 'wav'
-        : 'webm';
-  const audioBuffer = Buffer.from(audioBase64, 'base64');
-  const models = ['whisper-large-v3-turbo', 'whisper-large-v3'];
-
-  let lastError = 'Groq Whisper failed';
-  for (const model of models) {
-    const formData = new FormData();
-    formData.append('file', new Blob([audioBuffer], { type: audioMimeType || 'audio/webm' }), `voice.${ext}`);
-    formData.append('model', model);
-    formData.append(
-      'prompt',
-      '香港廣東話、普通話及英文日常記賬：早餐、茶餐廳、車仔麵、點心、打邊爐、港鐵、巴士、的士、八達通、PayMe、轉數快 FPS、AlipayHK、百佳、惠康、蚊、元、HKD。'
-    );
-    if (languageHint === 'en') {
-      formData.append('language', 'en');
-    } else if (languageHint === 'yue' || languageHint === 'cmn') {
-      formData.append('language', 'zh');
-    }
-
-    const res = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${groqKey}` },
-      body: formData,
-    });
-
-    if (res.ok) {
-      const json = (await res.json()) as { text?: string };
-      return (json.text || '').trim();
-    }
-    lastError = `Groq Whisper HTTP ${res.status}: ${await res.text()}`;
-  }
-  throw new Error(lastError);
-}
-
-async function extractWithGroq(
-  groqKey: string,
+async function extractWithOpenAiCompat(
+  apiKey: string,
+  baseUrl: string,
+  model: string,
   text: string,
   systemPrompt: string
 ): Promise<{ output: AiStructuredOutput; model: string }> {
-  const model = 'llama-3.3-70b-versatile';
-  const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+  const cleanBase = baseUrl.replace(/\/+$/, '');
+  const res = await fetch(`${cleanBase}/chat/completions`, {
     method: 'POST',
     headers: {
-      Authorization: `Bearer ${groqKey}`,
+      Authorization: `Bearer ${apiKey}`,
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({
@@ -278,14 +232,14 @@ async function extractWithGroq(
   });
 
   if (!res.ok) {
-    throw new Error(`Groq Chat HTTP ${res.status}: ${await res.text()}`);
+    throw new Error(`OpenAI-compat HTTP ${res.status}: ${await res.text()}`);
   }
 
   const data = (await res.json()) as {
     choices?: Array<{ message?: { content?: string } }>;
   };
   const content = data.choices?.[0]?.message?.content;
-  if (!content) throw new Error('Empty Groq completion');
+  if (!content) throw new Error('Empty completion');
   return { output: parseJsonSafe(content), model };
 }
 
@@ -293,15 +247,32 @@ async function extractWithGemini(
   geminiKey: string,
   systemPrompt: string,
   text: string,
-  audioBase64?: string,
-  audioMimeType?: string
+  opts: {
+    audioBase64?: string;
+    audioMimeType?: string;
+    imageBase64?: string;
+    imageMimeType?: string;
+    preferLite?: boolean;
+  }
 ): Promise<{ output: AiStructuredOutput; model: string }> {
   const parts: Array<Record<string, unknown>> = [];
-  if (audioBase64) {
+  if (opts.imageBase64) {
     parts.push({
       inline_data: {
-        mime_type: audioMimeType || 'audio/webm',
-        data: audioBase64,
+        mime_type: opts.imageMimeType || 'image/jpeg',
+        data: opts.imageBase64,
+      },
+    });
+    parts.push({
+      text:
+        text?.trim() ||
+        'Read this Hong Kong payment screenshot or receipt carefully. Extract every individual expense/income transaction into "items" (ignore account balances, top-ups, and totals). Summarize briefly in "transcript".',
+    });
+  } else if (opts.audioBase64) {
+    parts.push({
+      inline_data: {
+        mime_type: opts.audioMimeType || 'audio/webm',
+        data: opts.audioBase64,
       },
     });
     parts.push({
@@ -313,9 +284,11 @@ async function extractWithGemini(
     parts.push({ text });
   }
 
-  const models = ['gemini-3.5-flash', 'gemini-3.5-flash-lite', 'gemini-flash-latest', 'gemini-flash-lite-latest'];
-  let lastError = 'Gemini API failed';
+  const models = opts.preferLite
+    ? ['gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-flash-lite-latest', 'gemini-flash-latest']
+    : ['gemini-3.5-flash', 'gemini-3.5-flash-lite', 'gemini-flash-latest', 'gemini-flash-lite-latest'];
 
+  let lastError = 'Gemini API failed';
   for (const model of models) {
     const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(geminiKey)}`;
     const res = await fetch(endpoint, {
@@ -389,7 +362,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
 
   const { data: profile } = await supabaseClient
     .from('profiles')
-    .select('is_approved, is_admin, plan_tier, daily_ai_limit, plan_expires_at')
+    .select('is_approved, is_admin, plan_tier, daily_ai_limit, daily_screenshot_limit, plan_expires_at')
     .eq('id', userId)
     .maybeSingle();
 
@@ -403,41 +376,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
     return;
   }
 
-  const hkTodayIso = getHkTodayIso();
-  const isUnlimited =
-    Boolean(profile.is_admin) || profile.plan_tier === 'owner' || profile.plan_tier === 'vip';
-  const dailyLimit = Number(profile.daily_ai_limit ?? 50);
-
-  // Enforce per-user & platform-wide daily AI quota safety caps
-  if (supabaseAdmin) {
-    const [{ count: userUsedToday }, { count: platformUsedToday }, { data: settings }] = await Promise.all([
-      supabaseAdmin
-        .from('ai_usage_logs')
-        .select('id', { count: 'exact', head: true })
-        .eq('user_id', userId)
-        .eq('usage_date', hkTodayIso),
-      supabaseAdmin
-        .from('ai_usage_logs')
-        .select('id', { count: 'exact', head: true })
-        .eq('usage_date', hkTodayIso),
-      supabaseAdmin
-        .from('platform_settings')
-        .select('platform_daily_ai_cap')
-        .eq('id', 1)
-        .maybeSingle(),
-    ]);
-
-    const platformCap = Number(settings?.platform_daily_ai_cap ?? 1200);
-    if (!isUnlimited && (userUsedToday ?? 0) >= dailyLimit) {
-      sendJson(res, 429, { error: 'Daily user AI quota reached; using local parser.' });
-      return;
-    }
-    if (!isUnlimited && (platformUsedToday ?? 0) >= platformCap) {
-      sendJson(res, 429, { error: 'Platform daily AI cap reached; using local parser.' });
-      return;
-    }
-  }
-
   let body: ParseRequestBody;
   try {
     body = await readBody(req);
@@ -446,26 +384,131 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
     return;
   }
 
+  const hkTodayIso = getHkTodayIso();
   const todayIso = sanitizeDate(body.todayIso, hkTodayIso);
   const categories = Array.isArray(body.categories) ? body.categories : [];
-  const languageHint = body.languageHint || 'auto';
   const mascotMuted = Boolean(body.mascotMuted);
   const inputText = (body.text || '').trim();
   const audioBase64 = (body.audioBase64 || '').trim();
   const audioMimeType = (body.audioMimeType || 'audio/webm').trim();
+  const imageBase64 = (body.imageBase64 || '').trim();
+  const imageMimeType = (body.imageMimeType || 'image/jpeg').trim();
 
-  if (!inputText && !audioBase64) {
-    sendJson(res, 400, { error: 'Please provide text or audio input.' });
+  if (!inputText && !audioBase64 && !imageBase64) {
+    sendJson(res, 400, { error: 'Please provide text, voice audio, or screenshot input.' });
     return;
   }
 
-  const groqKey = (process.env.GROQ_API_KEY || '').trim();
-  const geminiKey = (process.env.GEMINI_API_KEY || '').trim();
+  const inputType: 'voice' | 'text' | 'screenshot' = imageBase64
+    ? 'screenshot'
+    : audioBase64
+      ? 'voice'
+      : 'text';
+
+  // Check if user linked their own personal AI key (BYOK — 0% owner quota!)
+  let byokConfig: {
+    provider: 'gemini' | 'openai_compat';
+    apiKey: string;
+    baseUrl: string;
+    modelName: string;
+  } | null = null;
+
+  if (supabaseAdmin && serviceRoleKey) {
+    const { data: byokRow } = await supabaseAdmin
+      .from('user_ai_keys')
+      .select('provider, encrypted_key, base_url, model_name, is_enabled')
+      .eq('user_id', userId)
+      .maybeSingle();
+
+    if (byokRow?.is_enabled && byokRow.encrypted_key) {
+      try {
+        byokConfig = {
+          provider: byokRow.provider === 'openai_compat' ? 'openai_compat' : 'gemini',
+          apiKey: decryptSecret(byokRow.encrypted_key, serviceRoleKey),
+          baseUrl: byokRow.base_url || 'https://api.deepseek.com/v1',
+          modelName: byokRow.model_name || 'deepseek-chat',
+        };
+      } catch {
+        byokConfig = null;
+      }
+    }
+  }
+
+  const keySource: 'platform' | 'user_byok' = byokConfig ? 'user_byok' : 'platform';
+  const isUnlimited =
+    Boolean(profile.is_admin) ||
+    profile.plan_tier === 'owner' ||
+    profile.plan_tier === 'vip' ||
+    keySource === 'user_byok';
+
+  // Enforce platform quotas ONLY when consuming shared owner quota
+  if (supabaseAdmin && keySource === 'platform' && !isUnlimited) {
+    const [
+      { count: userUsedToday },
+      { count: userScreenshotsToday },
+      { count: platformUsedToday },
+      { data: settings },
+    ] = await Promise.all([
+      supabaseAdmin
+        .from('ai_usage_logs')
+        .select('id', { count: 'exact', head: true })
+        .eq('user_id', userId)
+        .eq('usage_date', hkTodayIso)
+        .eq('key_source', 'platform'),
+      supabaseAdmin
+        .from('ai_usage_logs')
+        .select('id', { count: 'exact', head: true })
+        .eq('user_id', userId)
+        .eq('usage_date', hkTodayIso)
+        .eq('input_type', 'screenshot')
+        .eq('key_source', 'platform'),
+      supabaseAdmin
+        .from('ai_usage_logs')
+        .select('id', { count: 'exact', head: true })
+        .eq('usage_date', hkTodayIso)
+        .eq('key_source', 'platform'),
+      supabaseAdmin
+        .from('platform_settings')
+        .select('platform_daily_ai_cap')
+        .eq('id', 1)
+        .maybeSingle(),
+    ]);
+
+    const dailyAiLimit = Number(profile.daily_ai_limit ?? 50);
+    const dailyScreenshotLimit = Number(profile.daily_screenshot_limit ?? 5);
+    const platformCap = Number(settings?.platform_daily_ai_cap ?? 1200);
+
+    if (inputType === 'screenshot' && (userScreenshotsToday ?? 0) >= dailyScreenshotLimit) {
+      sendJson(res, 429, {
+        code: 'SCREENSHOT_LIMIT_REACHED',
+        error: `今日免費截圖額度 (${dailyScreenshotLimit} 張) 已用完；你可在右上角「⚡ 自動記賬 → 自備免費 AI 密鑰」綁定個人 Gemini Key 繼續無限使用！`,
+      });
+      return;
+    }
+
+    if ((userUsedToday ?? 0) >= dailyAiLimit) {
+      sendJson(res, 429, {
+        code: 'DAILY_AI_LIMIT_REACHED',
+        error: '今日免費 AI 額度已達上限，已切換本地記賬；可綁定個人免費 Gemini Key 解鎖無限額度。',
+      });
+      return;
+    }
+
+    if ((platformUsedToday ?? 0) >= platformCap) {
+      sendJson(res, 429, {
+        code: 'PLATFORM_CAP_REACHED',
+        error: '平台今日公共免費 AI 額度已滿，已自動切換本地記賬；你亦可綁定個人免費 Gemini Key 繼續使用！',
+      });
+      return;
+    }
+  }
+
   const systemPrompt = buildSystemPrompt(categories, todayIso, mascotMuted);
-  const inputType: 'voice' | 'text' = audioBase64 ? 'voice' : 'text';
-  const estTokens = audioBase64
-    ? Math.max(400, Math.round(audioBase64.length / 60))
-    : Math.max(150, Math.round((systemPrompt.length + inputText.length) / 3));
+  const estTokens = imageBase64
+    ? 650
+    : audioBase64
+      ? Math.max(400, Math.round(audioBase64.length / 60))
+      : Math.max(150, Math.round((systemPrompt.length + inputText.length) / 3));
 
   const logUsage = async (provider: string, model: string, itemsCount: number) => {
     if (!supabaseAdmin) return;
@@ -477,51 +520,82 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
       items_parsed: itemsCount,
       est_tokens: estTokens,
       usage_date: hkTodayIso,
+      key_source: keySource,
     });
   };
 
-  const errors: string[] = [];
-
-  // Path 1: Groq Free Tier (optional if configured)
-  if (groqKey) {
+  // ==========================================================================
+  // Path A: User's Own AI Key (BYOK — Zero Owner Quota Consumed!)
+  // ==========================================================================
+  if (byokConfig) {
     try {
-      let workingText = inputText;
-      if (audioBase64) {
-        workingText = await transcribeWithGroq(groqKey, audioBase64, audioMimeType, languageHint);
-      }
-      if (workingText) {
-        const { output, model } = await extractWithGroq(groqKey, workingText, systemPrompt);
-        const normalized = normalizeResult(output, workingText, categories, todayIso);
-        await logUsage('groq', model, normalized.items.length);
-        sendJson(res, 200, { provider: 'groq', ...normalized });
+      if (byokConfig.provider === 'gemini') {
+        const { output, model } = await extractWithGemini(byokConfig.apiKey, systemPrompt, inputText, {
+          audioBase64: audioBase64 || undefined,
+          audioMimeType,
+          imageBase64: imageBase64 || undefined,
+          imageMimeType,
+          preferLite: inputType === 'screenshot',
+        });
+        const normalized = normalizeResult(output, inputText, categories, todayIso);
+        await logUsage('gemini', model, normalized.items.length);
+        sendJson(res, 200, { provider: 'gemini', keySource: 'user_byok', ...normalized });
         return;
       }
-    } catch (err) {
-      errors.push(err instanceof Error ? err.message : String(err));
-    }
-  }
 
-  // Path 2: Google Gemini 3.5 Flash Free Tier (Multimodal Voice + Text)
-  if (geminiKey) {
-    try {
-      const { output, model } = await extractWithGemini(
-        geminiKey,
-        systemPrompt,
+      // OpenAI / DeepSeek / Groq compatible text key
+      if (audioBase64 || imageBase64) {
+        sendJson(res, 400, {
+          error:
+            '你目前綁定的自訂密鑰僅支援文字記賬；如需使用語音及截圖識單，請改綁免費 Google Gemini 密鑰！ / Your custom OpenAI-compat key supports text only; switch to a free Google Gemini key for voice & screenshots.',
+        });
+        return;
+      }
+
+      const { output, model } = await extractWithOpenAiCompat(
+        byokConfig.apiKey,
+        byokConfig.baseUrl,
+        byokConfig.modelName,
         inputText,
-        audioBase64 || undefined,
-        audioMimeType
+        systemPrompt
       );
       const normalized = normalizeResult(output, inputText, categories, todayIso);
-      await logUsage('gemini', model, normalized.items.length);
-      sendJson(res, 200, { provider: 'gemini', ...normalized });
+      await logUsage('openai_compat', model, normalized.items.length);
+      sendJson(res, 200, { provider: 'byok_openai', keySource: 'user_byok', ...normalized });
       return;
     } catch (err) {
-      errors.push(err instanceof Error ? err.message : String(err));
+      sendJson(res, 502, {
+        error: `個人 AI 密鑰呼叫失敗 (${err instanceof Error ? err.message.slice(0, 120) : 'Error'})`,
+      });
+      return;
     }
   }
 
-  sendJson(res, 503, {
-    error: 'Cloud AI providers unavailable; falling back to local HK parser.',
-    details: errors.slice(0, 2),
-  });
+  // ==========================================================================
+  // Path B: Shared Platform Free Gemini 3.5 Flash / Flash-Lite
+  // ==========================================================================
+  const geminiKey = (process.env.GEMINI_API_KEY || '').trim();
+  if (geminiKey) {
+    try {
+      const { output, model } = await extractWithGemini(geminiKey, systemPrompt, inputText, {
+        audioBase64: audioBase64 || undefined,
+        audioMimeType,
+        imageBase64: imageBase64 || undefined,
+        imageMimeType,
+        preferLite: inputType === 'screenshot',
+      });
+      const normalized = normalizeResult(output, inputText, categories, todayIso);
+      await logUsage('gemini', model, normalized.items.length);
+      sendJson(res, 200, { provider: 'gemini', keySource: 'platform', ...normalized });
+      return;
+    } catch (err) {
+      sendJson(res, 503, {
+        error: 'Cloud AI temporarily unavailable; falling back to local HK parser.',
+        details: [err instanceof Error ? err.message : String(err)],
+      });
+      return;
+    }
+  }
+
+  sendJson(res, 503, { error: 'Cloud AI key not configured.' });
 }

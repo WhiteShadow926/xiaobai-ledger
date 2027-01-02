@@ -2,6 +2,8 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   Database,
+  ExternalLink,
+  GitBranch,
   KeyRound,
   RefreshCw,
   Search,
@@ -49,6 +51,7 @@ export function AdminConsoleTab({ lang, currentUserId }: AdminConsoleTabProps) {
   const [inviteCode, setInviteCode] = useState('White');
   const [defaultTier, setDefaultTier] = useState<PlanTier>('free_trial');
   const [defaultLimit, setDefaultLimit] = useState(50);
+  const [defaultShotLimit, setDefaultShotLimit] = useState(5);
   const [platformCap, setPlatformCap] = useState(1200);
   const [savingSettings, setSavingSettings] = useState(false);
 
@@ -59,6 +62,7 @@ export function AdminConsoleTab({ lang, currentUserId }: AdminConsoleTabProps) {
   const [editTarget, setEditTarget] = useState<AdminUserRecord | null>(null);
   const [editTier, setEditTier] = useState<PlanTier>('free_trial');
   const [editLimit, setEditLimit] = useState(50);
+  const [editShotLimit, setEditShotLimit] = useState(5);
   const [editApproved, setEditApproved] = useState(true);
   const [editExpiry, setEditExpiry] = useState('');
   const [editNotes, setEditNotes] = useState('');
@@ -69,6 +73,7 @@ export function AdminConsoleTab({ lang, currentUserId }: AdminConsoleTabProps) {
   const [createPass, setCreatePass] = useState('');
   const [createTier, setCreateTier] = useState<PlanTier>('free_trial');
   const [createLimit, setCreateLimit] = useState(50);
+  const [createShotLimit, setCreateShotLimit] = useState(5);
   const [createNotes, setCreateNotes] = useState('');
   const [busyAction, setBusyAction] = useState(false);
 
@@ -82,6 +87,7 @@ export function AdminConsoleTab({ lang, currentUserId }: AdminConsoleTabProps) {
       setInviteCode(res.settings.inviteCode);
       setDefaultTier(res.settings.defaultPlanTier);
       setDefaultLimit(res.settings.defaultDailyAiLimit);
+      setDefaultShotLimit(res.settings.defaultDailyScreenshotLimit ?? 5);
       setPlatformCap(res.settings.platformDailyAiCap);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -119,6 +125,7 @@ export function AdminConsoleTab({ lang, currentUserId }: AdminConsoleTabProps) {
         inviteCode,
         defaultPlanTier: defaultTier,
         defaultDailyAiLimit: defaultLimit,
+        defaultDailyScreenshotLimit: defaultShotLimit,
         platformDailyAiCap: platformCap,
       });
       if (!res.ok) throw new Error(res.error || 'Failed');
@@ -135,6 +142,7 @@ export function AdminConsoleTab({ lang, currentUserId }: AdminConsoleTabProps) {
     setEditTarget(u);
     setEditTier(u.planTier);
     setEditLimit(u.dailyAiLimit);
+    setEditShotLimit(u.dailyScreenshotLimit ?? 5);
     setEditApproved(u.isApproved);
     setEditExpiry(u.planExpiresAt ? u.planExpiresAt.slice(0, 10) : '');
     setEditNotes(u.adminNotes || '');
@@ -151,6 +159,7 @@ export function AdminConsoleTab({ lang, currentUserId }: AdminConsoleTabProps) {
         userId: editTarget.id,
         planTier: editTier,
         dailyAiLimit: editLimit,
+        dailyScreenshotLimit: editShotLimit,
         isApproved: editApproved,
         planExpiresAt: editExpiry ? `${editExpiry}T23:59:59Z` : null,
         adminNotes: editNotes,
@@ -205,6 +214,7 @@ export function AdminConsoleTab({ lang, currentUserId }: AdminConsoleTabProps) {
         password: createPass,
         planTier: createTier,
         dailyAiLimit: createLimit,
+        dailyScreenshotLimit: createShotLimit,
         adminNotes: createNotes,
       });
       if (!res.ok) throw new Error(res.error || 'Failed');
@@ -234,7 +244,7 @@ export function AdminConsoleTab({ lang, currentUserId }: AdminConsoleTabProps) {
 
   const summary = data?.summary;
   const aiTodayPct = summary
-    ? Math.min(100, (summary.aiCallsToday / Math.max(1, summary.platformDailyAiCap)) * 100)
+    ? Math.min(100, (summary.aiOwnerCallsToday / Math.max(1, summary.platformDailyAiCap)) * 100)
     : 0;
   const dbPct = summary
     ? Math.min(100, (summary.totalTransactionsStored / summary.estimatedDbCapacityLimit) * 100)
@@ -256,13 +266,21 @@ export function AdminConsoleTab({ lang, currentUserId }: AdminConsoleTabProps) {
             <ShieldCheck className="w-5 h-5" />
           </span>
           <div>
-            <h2 className="text-base font-black">
-              {lang === 'zh' ? '小白記賬 · 管理後台 (Owner Only)' : 'XiaoBai Admin & Quota Console'}
-            </h2>
+            <div className="flex items-center gap-2">
+              <h2 className="text-base font-black">
+                {lang === 'zh' ? '小白記賬 · 管理後台 (Owner Only)' : 'XiaoBai Admin & Quota Console'}
+              </h2>
+              <span
+                className="text-[10px] font-black px-2 py-0.5 rounded-full"
+                style={{ backgroundColor: 'var(--accent-primary)', color: 'var(--accent-primary-text)' }}
+              >
+                v1.2.0
+              </span>
+            </div>
             <p className="text-xs font-medium" style={{ color: 'var(--text-muted)' }}>
               {lang === 'zh'
-                ? '只對管理員顯示：監察用戶人數、AI 配額用量、管理方案權限及幫朋友重設密碼（不查閱朋友私密消費明細）。'
-                : 'Owner-only view: monitor users, AI quota consumption, tiers, invite codes, and reset friend passwords (privacy-safe).'}
+                ? '只對管理員顯示：監察用戶人數、公共 vs 自備 AI 配額、拍卡免 AI 命中率、重設密碼與版本還原。'
+                : 'Owner-only view: monitor users, shared vs BYOK quotas, zero-AI webhook hits, password resets & version rollbacks.'}
             </p>
           </div>
         </div>
@@ -321,18 +339,18 @@ export function AdminConsoleTab({ lang, currentUserId }: AdminConsoleTabProps) {
             <p className="text-2xl font-black">{summary.totalUsers}</p>
             <p className="text-[11px] font-bold" style={{ color: 'var(--text-muted)' }}>
               {lang === 'zh'
-                ? `已啟用 ${summary.approvedUsers} · 7日活躍 ${summary.activeUsers7d}`
-                : `Active ${summary.approvedUsers} · 7d active ${summary.activeUsers7d}`}
+                ? `7日活躍 ${summary.activeUsers7d} · 自備 Key ${summary.byokUsersCount} 人`
+                : `7d active ${summary.activeUsers7d} · BYOK ${summary.byokUsersCount}`}
             </p>
           </div>
 
           <div className="hk-card p-3.5 space-y-1.5">
             <div className="flex items-center justify-between text-xs font-bold" style={{ color: 'var(--text-muted)' }}>
-              <span>{lang === 'zh' ? '今日 AI 配額用量' : 'AI Quota Today'}</span>
+              <span>{lang === 'zh' ? '今日公共 AI 配額' : 'Owner AI Quota Today'}</span>
               <Sparkles className="w-4 h-4" />
             </div>
             <p className="text-2xl font-black">
-              {summary.aiCallsToday}{' '}
+              {summary.aiOwnerCallsToday}{' '}
               <span className="text-xs font-bold opacity-60">/ {summary.platformDailyAiCap}</span>
             </p>
             <div
@@ -349,21 +367,21 @@ export function AdminConsoleTab({ lang, currentUserId }: AdminConsoleTabProps) {
             </div>
             <p className="text-[11px] font-bold" style={{ color: 'var(--text-muted)' }}>
               {lang === 'zh'
-                ? `語音 ${summary.aiVoiceCallsToday} · 文字 ${summary.aiTextCallsToday}`
-                : `Voice ${summary.aiVoiceCallsToday} · Text ${summary.aiTextCallsToday}`}
+                ? `自備Key免額度 ${summary.aiByokCallsToday} · 截圖 ${summary.screenshotsToday} 張`
+                : `BYOK $0: ${summary.aiByokCallsToday} · Shots: ${summary.screenshotsToday}`}
             </p>
           </div>
 
           <div className="hk-card p-3.5 space-y-1">
             <div className="flex items-center justify-between text-xs font-bold" style={{ color: 'var(--text-muted)' }}>
-              <span>{lang === 'zh' ? '本月 / 累計 AI 次數' : 'AI Calls (Month / All)'}</span>
+              <span>{lang === 'zh' ? '手機拍卡自動記賬' : 'Phone Auto-Taps'}</span>
               <Activity className="w-4 h-4" />
             </div>
-            <p className="text-2xl font-black">{summary.aiCallsThisMonth}</p>
+            <p className="text-2xl font-black">{summary.webhookTotalTriggers}</p>
             <p className="text-[11px] font-bold" style={{ color: 'var(--text-muted)' }}>
               {lang === 'zh'
-                ? `歷史累計 ${summary.aiCallsAllTime} 次 · 30日活躍 ${summary.activeUsers30d} 人`
-                : `All-time ${summary.aiCallsAllTime} · 30d active ${summary.activeUsers30d}`}
+                ? `免 AI 命中 ${summary.webhookZeroAiTriggers} 次 · 本月 AI ${summary.aiCallsThisMonth}`
+                : `0-AI hits: ${summary.webhookZeroAiTriggers} · Mo AI: ${summary.aiCallsThisMonth}`}
             </p>
           </div>
 
@@ -405,7 +423,7 @@ export function AdminConsoleTab({ lang, currentUserId }: AdminConsoleTabProps) {
           </h3>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
           <div>
             <label className="block text-[11px] font-bold mb-1">
               {lang === 'zh' ? '當前邀請碼' : 'Active Invite Code'}
@@ -421,7 +439,7 @@ export function AdminConsoleTab({ lang, currentUserId }: AdminConsoleTabProps) {
 
           <div>
             <label className="block text-[11px] font-bold mb-1">
-              {lang === 'zh' ? '新用戶預設方案' : 'Default New User Tier'}
+              {lang === 'zh' ? '新用戶預設方案' : 'Default Tier'}
             </label>
             <select
               value={defaultTier}
@@ -436,7 +454,7 @@ export function AdminConsoleTab({ lang, currentUserId }: AdminConsoleTabProps) {
 
           <div>
             <label className="block text-[11px] font-bold mb-1">
-              {lang === 'zh' ? '新用戶每日 AI 上限' : 'Default User AI/Day'}
+              {lang === 'zh' ? '預設每日 AI 上限' : 'Default AI/Day'}
             </label>
             <input
               type="number"
@@ -450,7 +468,21 @@ export function AdminConsoleTab({ lang, currentUserId }: AdminConsoleTabProps) {
 
           <div>
             <label className="block text-[11px] font-bold mb-1">
-              {lang === 'zh' ? '全站每日 AI 安全上限' : 'Platform Daily AI Cap'}
+              {lang === 'zh' ? '預設每日截圖上限' : 'Default Shots/Day'}
+            </label>
+            <input
+              type="number"
+              min={0}
+              max={999999}
+              value={defaultShotLimit}
+              onChange={(e) => setDefaultShotLimit(Number(e.target.value))}
+              className="hk-input w-full px-3 py-1.5 text-sm font-black"
+            />
+          </div>
+
+          <div>
+            <label className="block text-[11px] font-bold mb-1">
+              {lang === 'zh' ? '全站每日 AI 上限' : 'Platform AI Cap'}
             </label>
             <input
               type="number"
@@ -519,7 +551,7 @@ export function AdminConsoleTab({ lang, currentUserId }: AdminConsoleTabProps) {
         <div className="space-y-2.5">
           {filteredUsers.map((u) => {
             const tierMeta = TIER_LABELS[u.planTier] || TIER_LABELS.free_trial;
-            const unlimited = u.isAdmin || u.planTier === 'owner' || u.planTier === 'vip';
+            const unlimited = u.isAdmin || u.planTier === 'owner' || u.planTier === 'vip' || u.hasByok;
             return (
               <div
                 key={u.id}
@@ -551,9 +583,14 @@ export function AdminConsoleTab({ lang, currentUserId }: AdminConsoleTabProps) {
                           ? '已停用'
                           : 'Suspended'}
                     </span>
-                    {u.planExpiresAt && (
-                      <span className="text-[10px] font-bold opacity-75">
-                        {lang === 'zh' ? '到期:' : 'Exp:'} {formatShortDate(u.planExpiresAt)}
+                    {u.hasByok && (
+                      <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-600 dark:text-indigo-300">
+                        🔑 BYOK ($0)
+                      </span>
+                    )}
+                    {u.webhookEnabled && (
+                      <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-700 dark:text-amber-300">
+                        ⚡ Auto-Tap
                       </span>
                     )}
                   </div>
@@ -567,17 +604,16 @@ export function AdminConsoleTab({ lang, currentUserId }: AdminConsoleTabProps) {
                       {lang === 'zh' ? '註冊' : 'Joined'}: {formatShortDate(u.createdAt)}
                     </span>
                     <span>
-                      {lang === 'zh' ? '最後登入' : 'Last Login'}: {formatShortDate(u.lastSignInAt)}
+                      {lang === 'zh' ? '最後登入' : 'Last'}: {formatShortDate(u.lastSignInAt)}
                     </span>
                     <span>
-                      {lang === 'zh' ? '記賬筆數' : 'Entries'}: {u.txCount}
+                      {lang === 'zh' ? '記賬' : 'Entries'}: {u.txCount}
                     </span>
                     <span>
-                      AI {lang === 'zh' ? '今日/本月' : 'Today/Mo'}:{' '}
-                      <strong>
-                        {u.aiUsedToday}/{unlimited ? '∞' : u.dailyAiLimit}
-                      </strong>{' '}
-                      ({u.aiUsedMonth})
+                      AI: <strong>{u.aiUsedToday}/{unlimited ? '∞' : u.dailyAiLimit}</strong> ({u.aiUsedMonth}/mo)
+                    </span>
+                    <span>
+                      📷: <strong>{u.screenshotsUsedToday}/{unlimited ? '∞' : u.dailyScreenshotLimit}</strong>
                     </span>
                   </div>
 
@@ -614,6 +650,68 @@ export function AdminConsoleTab({ lang, currentUserId }: AdminConsoleTabProps) {
               </div>
             );
           })}
+        </div>
+      </div>
+
+      {/* Section 4: Version Control & 1-Click Instant Rollback Center */}
+      <div className="hk-card p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <GitBranch className="w-4 h-4" />
+            <h3 className="text-sm font-black">
+              {lang === 'zh' ? '版本控制與一鍵還原中心 (Zero Data Loss)' : 'Version Control & Instant Rollback Center'}
+            </h3>
+          </div>
+          <div className="flex items-center gap-2">
+            <a
+              href="https://vercel.com/edi-2404/xiaobai-ledger/deployments"
+              target="_blank"
+              rel="noreferrer"
+              className="hk-btn px-3 py-1.5 text-xs font-black inline-flex items-center gap-1"
+              style={{ backgroundColor: 'var(--accent-warn)', color: 'var(--accent-warn-text)' }}
+            >
+              Vercel Instant Rollback
+              <ExternalLink className="w-3 h-3" />
+            </a>
+            <a
+              href="https://github.com/WhiteShadow926/xiaobai-ledger/releases"
+              target="_blank"
+              rel="noreferrer"
+              className="hk-btn px-3 py-1.5 text-xs font-bold inline-flex items-center gap-1"
+              style={{ backgroundColor: 'var(--bg-card-subtle)', color: 'var(--text-main)' }}
+            >
+              GitHub Releases
+              <ExternalLink className="w-3 h-3" />
+            </a>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+          <div className="hk-subtle p-3 space-y-1">
+            <div className="flex items-center justify-between">
+              <span className="font-black">v1.2.0 (Current Live)</span>
+              <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-600">
+                Active
+              </span>
+            </div>
+            <p style={{ color: 'var(--text-muted)' }}>
+              {lang === 'zh'
+                ? '新增可選「⚡ 手機拍卡自動記賬」(0 AI 優先)、壓縮「📷 截圖識單」及「🔑 自備免費 AI 密鑰 (BYOK)」。'
+                : 'Adds optional Phone Auto-Record (0-AI-first), compressed Screenshot AI scan, and personal BYOK AI keys.'}
+            </p>
+          </div>
+
+          <div className="hk-subtle p-3 space-y-1">
+            <div className="flex items-center justify-between">
+              <span className="font-black">v1.1.0 (Baseline — af12c34)</span>
+              <span className="text-[10px] font-bold opacity-70">Saved Snapshot</span>
+            </div>
+            <p style={{ color: 'var(--text-muted)' }}>
+              {lang === 'zh'
+                ? '招財貓 iPhone 圖示 + 管理後台 + 年度／月度分析報表（隨時可在 Vercel 點 ⋯ → Instant Rollback 或於電腦雙擊 VERSION_MANAGER.bat 還原，絕不遺失任何記賬資料）。'
+                : 'Lucky Cat iOS icon + Admin Console + Monthly/Yearly analytics. Revert anytime via Vercel Instant Rollback or VERSION_MANAGER.bat with zero data loss.'}
+            </p>
+          </div>
         </div>
       </div>
 
@@ -683,7 +781,7 @@ export function AdminConsoleTab({ lang, currentUserId }: AdminConsoleTabProps) {
         </div>
       )}
 
-      {/* Modal 2: Edit Plan Tier, Daily AI Quota, Expiry & Status */}
+      {/* Modal 2: Edit Plan Tier, Daily AI & Screenshot Quotas, Expiry & Status */}
       {editTarget && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs"
@@ -696,7 +794,7 @@ export function AdminConsoleTab({ lang, currentUserId }: AdminConsoleTabProps) {
           >
             <div className="flex items-center justify-between">
               <h3 className="text-base font-black">
-                {lang === 'zh' ? '管理用戶方案與配額' : 'Manage Plan & AI Quota'}
+                {lang === 'zh' ? '管理用戶方案與配額' : 'Manage Plan & Quotas'}
               </h3>
               <button
                 type="button"
@@ -711,9 +809,9 @@ export function AdminConsoleTab({ lang, currentUserId }: AdminConsoleTabProps) {
               {editTarget.displayName} ({editTarget.email})
             </p>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-3 gap-2">
               <div>
-                <label className="block text-xs font-bold mb-1">
+                <label className="block text-[11px] font-bold mb-1">
                   {lang === 'zh' ? '方案級別' : 'Plan Tier'}
                 </label>
                 <select
@@ -721,21 +819,28 @@ export function AdminConsoleTab({ lang, currentUserId }: AdminConsoleTabProps) {
                   onChange={(e) => {
                     const next = e.target.value as PlanTier;
                     setEditTier(next);
-                    if (next === 'free_trial') setEditLimit(50);
-                    else if (next === 'pro') setEditLimit(300);
-                    else setEditLimit(999999);
+                    if (next === 'free_trial') {
+                      setEditLimit(50);
+                      setEditShotLimit(5);
+                    } else if (next === 'pro') {
+                      setEditLimit(300);
+                      setEditShotLimit(30);
+                    } else {
+                      setEditLimit(999999);
+                      setEditShotLimit(999999);
+                    }
                   }}
-                  className="hk-input w-full px-2.5 py-2 text-xs font-bold"
+                  className="hk-input w-full px-2 py-2 text-xs font-bold"
                 >
-                  <option value="free_trial">Free Trial (免費試用)</option>
-                  <option value="pro">Pro (專業版)</option>
-                  <option value="vip">VIP (永久無限)</option>
-                  <option value="owner">Owner (創辦人)</option>
+                  <option value="free_trial">Free Trial</option>
+                  <option value="pro">Pro</option>
+                  <option value="vip">VIP</option>
+                  <option value="owner">Owner</option>
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-bold mb-1">
-                  {lang === 'zh' ? '每日 AI 上限' : 'Daily AI Limit'}
+                <label className="block text-[11px] font-bold mb-1">
+                  {lang === 'zh' ? '每日 AI 上限' : 'AI / Day'}
                 </label>
                 <input
                   type="number"
@@ -743,7 +848,20 @@ export function AdminConsoleTab({ lang, currentUserId }: AdminConsoleTabProps) {
                   max={999999}
                   value={editLimit}
                   onChange={(e) => setEditLimit(Number(e.target.value))}
-                  className="hk-input w-full px-3 py-2 text-xs font-black"
+                  className="hk-input w-full px-2.5 py-2 text-xs font-black"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold mb-1">
+                  {lang === 'zh' ? '每日截圖上限' : 'Shots / Day'}
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={999999}
+                  value={editShotLimit}
+                  onChange={(e) => setEditShotLimit(Number(e.target.value))}
+                  className="hk-input w-full px-2.5 py-2 text-xs font-black"
                 />
               </div>
             </div>
@@ -762,7 +880,7 @@ export function AdminConsoleTab({ lang, currentUserId }: AdminConsoleTabProps) {
 
             <div>
               <label className="block text-xs font-bold mb-1">
-                {lang === 'zh' ? '管理員備註 (例如：朋友名字 / 已付 FPS)' : 'Admin Notes (e.g. Friend name / paid status)'}
+                {lang === 'zh' ? '管理員備註' : 'Admin Notes'}
               </label>
               <input
                 type="text"
@@ -780,7 +898,7 @@ export function AdminConsoleTab({ lang, currentUserId }: AdminConsoleTabProps) {
                   onChange={(e) => setEditApproved(e.target.checked)}
                   className="w-4 h-4 accent-emerald-600"
                 />
-                {lang === 'zh' ? '賬戶已啟用（取消勾選即暫停使用權限，但保留歷史紀錄）' : 'Account Active (uncheck to suspend without deleting data)'}
+                {lang === 'zh' ? '賬戶已啟用（取消勾選即暫停使用權限，保留歷史紀錄）' : 'Account Active (uncheck to suspend without deleting data)'}
               </label>
             )}
 
@@ -860,22 +978,31 @@ export function AdminConsoleTab({ lang, currentUserId }: AdminConsoleTabProps) {
                 className="hk-input w-full px-3 py-2 text-xs font-bold"
                 required
               />
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-3 gap-2">
                 <select
                   value={createTier}
                   onChange={(e) => setCreateTier(e.target.value as PlanTier)}
-                  className="hk-input px-2.5 py-2 text-xs font-bold"
+                  className="hk-input px-2 py-2 text-xs font-bold"
                 >
                   <option value="free_trial">Free Trial</option>
                   <option value="pro">Pro</option>
-                  <option value="vip">VIP Unlimited</option>
+                  <option value="vip">VIP</option>
                 </select>
                 <input
                   type="number"
                   min={0}
                   value={createLimit}
                   onChange={(e) => setCreateLimit(Number(e.target.value))}
-                  className="hk-input px-3 py-2 text-xs font-black"
+                  placeholder="AI/day"
+                  className="hk-input px-2.5 py-2 text-xs font-black"
+                />
+                <input
+                  type="number"
+                  min={0}
+                  value={createShotLimit}
+                  onChange={(e) => setCreateShotLimit(Number(e.target.value))}
+                  placeholder="Shots/day"
+                  className="hk-input px-2.5 py-2 text-xs font-black"
                 />
               </div>
               <input
