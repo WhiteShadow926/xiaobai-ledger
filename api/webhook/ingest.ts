@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createClient } from '@supabase/supabase-js';
-import { decryptSecret, sha256Hex } from '../_crypto';
+import { decryptSecret, sha256Hex } from '../_crypto.js';
 
 interface VercelRequest extends IncomingMessage {
   body?: unknown;

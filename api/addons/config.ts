@@ -6,7 +6,7 @@ import {
   generateWebhookToken,
   maskSecret,
   sha256Hex,
-} from '../_crypto';
+} from '../_crypto.js';
 
 interface VercelRequest extends IncomingMessage {
   body?: unknown;
