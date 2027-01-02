@@ -203,7 +203,26 @@ function parseJsonSafe(rawText: string): AiStructuredOutput {
     .replace(/^```\s*/i, '')
     .replace(/```\s*$/i, '')
     .trim();
-  return JSON.parse(cleaned) as AiStructuredOutput;
+  try {
+    return JSON.parse(cleaned) as AiStructuredOutput;
+  } catch {
+    const start = cleaned.indexOf('{');
+    const end = cleaned.lastIndexOf('}');
+    if (start >= 0 && end > start) {
+      return JSON.parse(cleaned.slice(start, end + 1)) as AiStructuredOutput;
+    }
+    throw new Error('Model returned non-JSON response');
+  }
+}
+
+function supportsOpenAiCompatVision(baseUrl: string, model: string): boolean {
+  const hay = `${baseUrl} ${model}`.toLowerCase();
+  return (
+    hay.includes('openrouter.ai') ||
+    hay.includes('bigmodel.cn') ||
+    hay.includes('openai.com') ||
+    /vision|vl|4o|4v|gemini|claude|pixtral/.test(hay)
+  );
 }
 
 async function extractWithOpenAiCompat(
@@ -211,28 +230,75 @@ async function extractWithOpenAiCompat(
   baseUrl: string,
   model: string,
   text: string,
-  systemPrompt: string
+  systemPrompt: string,
+  opts?: { imageBase64?: string; imageMimeType?: string }
 ): Promise<{ output: AiStructuredOutput; model: string }> {
   const cleanBase = baseUrl.replace(/\/+$/, '');
-  const res = await fetch(`${cleanBase}/chat/completions`, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      model,
+  const lowerBase = cleanBase.toLowerCase();
+
+  // Auto-upgrade Zhipu BigModel free text model -> free vision model for screenshots!
+  let effectiveModel = model;
+  if (opts?.imageBase64 && lowerBase.includes('bigmodel.cn') && model.toLowerCase() === 'glm-4-flash') {
+    effectiveModel = 'glm-4v-flash';
+  }
+
+  const userContent = opts?.imageBase64
+    ? [
+        {
+          type: 'text',
+          text:
+            text?.trim() ||
+            'Read this Hong Kong payment screenshot or receipt carefully. Extract every individual expense/income transaction into "items" (ignore balances/subtotals). Return STRICT JSON ONLY matching the system schema.',
+        },
+        {
+          type: 'image_url',
+          image_url: {
+            url: `data:${opts.imageMimeType || 'image/jpeg'};base64,${opts.imageBase64}`,
+          },
+        },
+      ]
+    : text;
+
+  const headers: Record<string, string> = {
+    Authorization: `Bearer ${apiKey}`,
+    'Content-Type': 'application/json',
+    'HTTP-Referer': 'https://xiaobai-ledger-peach.vercel.app',
+    'X-Title': 'XiaoBai HK Ledger',
+  };
+
+  // Free routers (OpenRouter / Zhipu / SiliconFlow) may reject response_format on certain free models
+  const skipJsonFormat =
+    lowerBase.includes('openrouter.ai') ||
+    lowerBase.includes('bigmodel.cn') ||
+    lowerBase.includes('siliconflow') ||
+    Boolean(opts?.imageBase64);
+
+  const callOnce = async (useResponseFormat: boolean) => {
+    const payload: Record<string, unknown> = {
+      model: effectiveModel,
       temperature: 0.15,
-      response_format: { type: 'json_object' },
       messages: [
         { role: 'system', content: systemPrompt },
-        { role: 'user', content: text },
+        { role: 'user', content: userContent },
       ],
-    }),
-  });
+    };
+    if (useResponseFormat) {
+      payload.response_format = { type: 'json_object' };
+    }
+    return fetch(`${cleanBase}/chat/completions`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(payload),
+    });
+  };
+
+  let res = await callOnce(!skipJsonFormat);
+  if (!res.ok && !skipJsonFormat && res.status === 400) {
+    res = await callOnce(false);
+  }
 
   if (!res.ok) {
-    throw new Error(`OpenAI-compat HTTP ${res.status}: ${await res.text()}`);
+    throw new Error(`AI API HTTP ${res.status}: ${(await res.text()).slice(0, 180)}`);
   }
 
   const data = (await res.json()) as {
@@ -240,7 +306,7 @@ async function extractWithOpenAiCompat(
   };
   const content = data.choices?.[0]?.message?.content;
   if (!content) throw new Error('Empty completion');
-  return { output: parseJsonSafe(content), model };
+  return { output: parseJsonSafe(content), model: effectiveModel };
 }
 
 async function extractWithGemini(
@@ -543,11 +609,19 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
         return;
       }
 
-      // OpenAI / DeepSeek / Groq compatible text key
-      if (audioBase64 || imageBase64) {
+      // OpenAI / OpenRouter / Zhipu GLM / SiliconFlow / DeepSeek compatible key
+      if (audioBase64) {
         sendJson(res, 400, {
           error:
-            '你目前綁定的自訂密鑰僅支援文字記賬；如需使用語音及截圖識單，請改綁免費 Google Gemini 密鑰！ / Your custom OpenAI-compat key supports text only; switch to a free Google Gemini key for voice & screenshots.',
+            '你目前綁定的供應商不支援網頁內置 🎙️ 原生錄音檔；建議直接用「微信輸入法」鍵盤語音轉字（免費支援！），或改綁方案 1「Google Vertex AI / Gemini 密鑰」即可啟用內置錄音。',
+        });
+        return;
+      }
+
+      if (imageBase64 && !supportsOpenAiCompatVision(byokConfig.baseUrl, byokConfig.modelName)) {
+        sendJson(res, 400, {
+          error:
+            '此免費模型只支援文字記賬；如需「📷 截圖識單」，請在右上角「⚡ 自動記賬 → 自備免費 AI 密鑰」改選 Google Vertex Gemini、OpenRouter (openrouter/free) 或 智譜 BigModel (GLM-4V-Flash)。',
         });
         return;
       }
@@ -557,7 +631,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
         byokConfig.baseUrl,
         byokConfig.modelName,
         inputText,
-        systemPrompt
+        systemPrompt,
+        imageBase64 ? { imageBase64, imageMimeType } : undefined
       );
       const normalized = normalizeResult(output, inputText, categories, todayIso);
       await logUsage('openai_compat', model, normalized.items.length);

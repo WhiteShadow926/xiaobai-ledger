@@ -3,6 +3,7 @@ import {
   Camera,
   Check,
   Copy,
+  ExternalLink,
   KeyRound,
   RefreshCw,
   ShieldCheck,
@@ -22,6 +23,188 @@ interface AddOnsModalProps {
   onDataMutated: () => Promise<void>;
 }
 
+type ByokPresetId = 'vertex_gemini' | 'openrouter' | 'zhipu_glm' | 'siliconflow' | 'custom';
+
+interface ByokPreset {
+  id: ByokPresetId;
+  provider: 'gemini' | 'openai_compat';
+  baseUrl?: string;
+  modelName?: string;
+  titleZh: string;
+  titleEn: string;
+  badgeZh: string;
+  badgeEn: string;
+  hkVpnZh: string;
+  hkVpnEn: string;
+  freeRuleZh: string;
+  freeRuleEn: string;
+  featuresZh: string;
+  featuresEn: string;
+  tradeoffZh: string;
+  tradeoffEn: string;
+  signupUrl: string;
+  signupLabel: string;
+  keyPlaceholder: string;
+  stepsZh: string[];
+  stepsEn: string[];
+}
+
+const BYOK_PRESETS: ByokPreset[] = [
+  {
+    id: 'vertex_gemini',
+    provider: 'gemini',
+    titleZh: '方案 1：Google Vertex AI / Gemini',
+    titleEn: 'Option 1: Google Vertex AI / Gemini',
+    badgeZh: '全功能最強 · 支援語音+截圖',
+    badgeEn: 'Full Features · Voice + Shots',
+    hkVpnZh: '✅ 香港免 VPN（經 Vertex AI）',
+    hkVpnEn: '✅ HK No-VPN (via Vertex AI)',
+    freeRuleZh: '免信用卡，Google Express 一般提供 90 日免費試用額度（外地 AIza Key 則永久免費）',
+    freeRuleEn: 'No credit card; Express Mode free tier (~90 days), or AIza free tier outside HK',
+    featuresZh: '✅ 文字 / 微信語音 · ✅ 內置咪高峰錄音 (🎙️) · ✅ 截圖識單 (📷) · ✅ 拍卡分類',
+    featuresEn: '✅ Text · ✅ In-App Audio Mic (🎙️) · ✅ Screenshots (📷) · ✅ Auto-Tap',
+    tradeoffZh: '唯一同時支援「網頁內置 🎙️ 原生粵語錄音 + 📷 截圖 + 文字」的全能方案；香港無 VPN 請務必經下方 Google Cloud Vertex AI 入口申請 AQ. 開頭密鑰（切勿直接開 aistudio.google.com）。',
+    tradeoffEn: 'Only option supporting all 3: in-app 🎙️ voice recording, 📷 screenshots, and text. In HK without VPN, use Vertex AI Express Mode below (not aistudio.google.com) to get an AQ. key.',
+    signupUrl: 'https://console.cloud.google.com/vertex-ai/studio',
+    signupLabel: 'console.cloud.google.com/vertex-ai/studio',
+    keyPlaceholder: 'AQ.... 或 AIza...',
+    stepsZh: [
+      '香港用戶免 VPN 直接打開上方 Google Cloud Vertex AI Studio 並用普通 Gmail 登入。',
+      '點擊啟用免費「Express Mode（快速體驗模式）」（毋須綁定信用卡）。',
+      '於 API Keys 頁面點擊「Create API Key」，複製以 AQ. 開頭的密鑰並貼到下方（若你已有海外申請的 AIza... 密鑰亦同樣適用）。',
+    ],
+    stepsEn: [
+      'Open Google Cloud Vertex AI Studio above (works directly in HK without VPN) and sign in with Gmail.',
+      'Enable free "Express Mode" (no credit card required).',
+      'Click "Create API Key", copy the AQ. key (or an existing AIza... key), and paste it below.',
+    ],
+  },
+  {
+    id: 'openrouter',
+    provider: 'openai_compat',
+    baseUrl: 'https://openrouter.ai/api/v1',
+    modelName: 'openrouter/free',
+    titleZh: '方案 2：OpenRouter 免費自動路由',
+    titleEn: 'Option 2: OpenRouter Free Router',
+    badgeZh: '30 秒 Google 登入 · 永久免費',
+    badgeEn: '30s Google Login · Free Forever',
+    hkVpnZh: '✅ 香港免 VPN · 免電話',
+    hkVpnEn: '✅ HK No-VPN · No Phone',
+    freeRuleZh: '$0 永久免費（自動切換免費模型，每日約 50 次請求，免信用卡）',
+    freeRuleEn: '$0 forever on openrouter/free (~50 req/day, no credit card)',
+    featuresZh: '✅ 文字 / 微信語音 · ✅ 截圖識單 (📷) · ⚪ 語音請用微信輸入法鍵盤',
+    featuresEn: '✅ Text · ✅ Screenshots (📷) · ⚪ Use WeChat Keyboard for voice',
+    tradeoffZh: '申請最簡單（Google 一鍵登入、無須電話及信用卡、永久不過期），支援文字與截圖識單；但不支援網頁內置 🎙️ 原生錄音掣（用手機微信輸入法語音轉字即完美解決），高峰期回應偶爾稍慢 1–2 秒。',
+    tradeoffEn: 'Easiest 30-second sign-up with Google (never expires, supports text + screenshots). Does not support raw 🎙️ audio uploads—use WeChat Keyboard voice dictation instead.',
+    signupUrl: 'https://openrouter.ai/settings/keys',
+    signupLabel: 'openrouter.ai/settings/keys',
+    keyPlaceholder: 'sk-or-v1-...',
+    stepsZh: [
+      '香港免 VPN 打開上方 OpenRouter 連結，按「Sign in with Google」一鍵登入。',
+      '點擊「Create Key」，隨便填個名稱（如 xiaobai），毋須充值或綁卡。',
+      '複製以 sk-or-v1- 開頭的密鑰並貼到下方（系統已自動配置 openrouter/free 免費路由）。',
+    ],
+    stepsEn: [
+      'Open OpenRouter above (no VPN in HK) and click "Sign in with Google".',
+      'Click "Create Key", give it any name (no billing needed).',
+      'Copy the sk-or-v1-... key and paste it below (auto-configured to openrouter/free).',
+    ],
+  },
+  {
+    id: 'zhipu_glm',
+    provider: 'openai_compat',
+    baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
+    modelName: 'glm-4-flash',
+    titleZh: '方案 3：智譜 BigModel (GLM-4-Flash)',
+    titleEn: 'Option 3: Zhipu BigModel (GLM-4-Flash)',
+    badgeZh: '香港極速直連 · 官方永久免費',
+    badgeEn: 'Fast HK Direct · Free Forever',
+    hkVpnZh: '✅ 香港免 VPN (+852 手機/電郵)',
+    hkVpnEn: '✅ HK No-VPN (+852 / Email)',
+    freeRuleZh: '$0 官方永久免費（GLM-4-Flash 文字 + 自動切換 GLM-4V-Flash 截圖，無 90 日期限）',
+    freeRuleEn: '$0 permanently free (GLM-4-Flash text + auto GLM-4V-Flash vision screenshots)',
+    featuresZh: '✅ 文字 / 微信語音 · ✅ 截圖識單 (📷 自動切換免費視覺模型) · ⚪ 語音請用微信輸入法',
+    featuresEn: '✅ Text · ✅ Screenshots (📷 auto GLM-4V-Flash) · ⚪ Use WeChat Keyboard for voice',
+    tradeoffZh: '香港直連速度極快且官方永久免費、中文與廣東話口語理解優秀，文字同截圖都免費支援；唯一差異係不支援網頁內置 🎙️ 錄音掣（同樣配合免費微信輸入法鍵盤語音即可）。',
+    tradeoffEn: 'Very fast direct HK connection, permanently free with great Chinese/Cantonese parsing and automatic free vision for screenshots. Use WeChat Keyboard for voice.',
+    signupUrl: 'https://open.bigmodel.cn/usercenter/apikeys',
+    signupLabel: 'open.bigmodel.cn/usercenter/apikeys',
+    keyPlaceholder: 'xxxxxxxxxxxxxxxx.xxxxxxxx',
+    stepsZh: [
+      '香港免 VPN 打開上方智譜開放平台，用香港手機號 (+852) 或電郵免費註冊登入。',
+      '在「API Keys」頁面點擊「添加新的 API Key」並複製整串密鑰（中間含有一點 .）。',
+      '貼到下方按測試即可（系統已預設永久免費 glm-4-flash，上傳截圖時會自動切換免費 glm-4v-flash）。',
+    ],
+    stepsEn: [
+      'Open Zhipu BigModel above (no VPN in HK) and register with email or HK +852 mobile.',
+      'In API Keys, click "Add new API Key" and copy the full key string.',
+      'Paste it below (auto-configured to free glm-4-flash + glm-4v-flash for screenshots).',
+    ],
+  },
+  {
+    id: 'siliconflow',
+    provider: 'openai_compat',
+    baseUrl: 'https://api.siliconflow.cn/v1',
+    modelName: 'Qwen/Qwen2.5-7B-Instruct',
+    titleZh: '方案 4：SiliconFlow 硅基流動 (Qwen 免費)',
+    titleEn: 'Option 4: SiliconFlow (Free Qwen)',
+    badgeZh: '永久免費開源千問 · 純文字輕量',
+    badgeEn: 'Free Open-Source Qwen · Text Only',
+    hkVpnZh: '✅ 香港免 VPN 直連',
+    hkVpnEn: '✅ HK No-VPN Direct',
+    freeRuleZh: '$0 永久免費開源模型（Qwen2.5-7B-Instruct）',
+    freeRuleEn: '$0 forever free open-source model (Qwen2.5-7B-Instruct)',
+    featuresZh: '✅ 文字 / 微信語音 · ❌ 不支援內置 🎙️ 錄音 · ❌ 不支援 📷 截圖',
+    featuresEn: '✅ Text + WeChat Dictation · ❌ No 🎙️ Audio · ❌ No 📷 Screenshots',
+    tradeoffZh: '穩定、永久免費的開源中文模型，適合只需要打字及微信輸入法語音轉字的輕量記賬用戶。',
+    tradeoffEn: 'Fast, permanently free open-source Chinese model—best for pure text and WeChat Keyboard dictation users.',
+    signupUrl: 'https://cloud.siliconflow.cn/account/ak',
+    signupLabel: 'cloud.siliconflow.cn/account/ak',
+    keyPlaceholder: 'sk-...',
+    stepsZh: [
+      '香港免 VPN 打開上方 SiliconFlow 控制台並免費註冊登入。',
+      '點擊「新建 API 密鑰」，複製以 sk- 開頭的密鑰。',
+      '貼到下方按「測試並啟用密鑰」即可完成。',
+    ],
+    stepsEn: [
+      'Open SiliconFlow Console above (no VPN in HK) and sign up for free.',
+      'Create a new API Key (starts with sk-).',
+      'Paste it below and tap "Test & Activate Key".',
+    ],
+  },
+  {
+    id: 'custom',
+    provider: 'openai_compat',
+    baseUrl: 'https://api.deepseek.com/v1',
+    modelName: 'deepseek-chat',
+    titleZh: '方案 5：DeepSeek / OpenAI / 自訂接口',
+    titleEn: 'Option 5: DeepSeek / OpenAI / Custom API',
+    badgeZh: '進階自訂 · 超低價付費或自建',
+    badgeEn: 'Advanced · DeepSeek / Custom',
+    hkVpnZh: 'DeepSeek 香港免 VPN（OpenAI/Groq 需視地區）',
+    hkVpnEn: 'DeepSeek works in HK without VPN',
+    freeRuleZh: '按量計費（DeepSeek 充值 HK$10 可記賬數千次；或填你自己的中轉站）',
+    freeRuleEn: 'Pay-as-you-go (e.g. HK$10 on DeepSeek lasts thousands of logs) or custom endpoint',
+    featuresZh: '✅ 文字 / 微信語音 · 支援 Vision 模型時亦可 📷 截圖',
+    featuresEn: '✅ Text · 📷 Screenshots if you choose a Vision model',
+    tradeoffZh: '適合已有 DeepSeek、OpenAI 或自建 OpenAI 相容接口的進階用戶，可自由填寫 Base URL 與 Model 名稱。',
+    tradeoffEn: 'For advanced users who already have a DeepSeek, OpenAI, or self-hosted OpenAI-compatible API.',
+    signupUrl: 'https://platform.deepseek.com/api_keys',
+    signupLabel: 'platform.deepseek.com/api_keys',
+    keyPlaceholder: 'sk-...',
+    stepsZh: [
+      '前往你的 AI 供應商（如 DeepSeek 開放平台）建立 API Key。',
+      '確認或修改下方的 Base URL 與 Model Name（已預設 DeepSeek 官方參數）。',
+      '貼上 API Key 並點擊「測試並啟用密鑰」。',
+    ],
+    stepsEn: [
+      'Create an API key from your preferred provider (e.g. DeepSeek).',
+      'Confirm or edit the Base URL and Model Name below.',
+      'Paste your API Key and click "Test & Activate Key".',
+    ],
+  },
+];
+
 export function AddOnsModal({ lang, onClose, onDataMutated }: AddOnsModalProps) {
   const [section, setSection] = useState<'auto' | 'byok'>('auto');
   const [guideOs, setGuideOs] = useState<'ios' | 'android' | 'screenshot'>('ios');
@@ -33,11 +216,14 @@ export function AddOnsModal({ lang, onClose, onDataMutated }: AddOnsModalProps) 
   const [toast, setToast] = useState('');
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
-  // BYOK form state
-  const [byokProvider, setByokProvider] = useState<'gemini' | 'openai_compat'>('gemini');
+  // BYOK preset state
+  const [selectedPresetId, setSelectedPresetId] = useState<ByokPresetId>('vertex_gemini');
   const [byokKey, setByokKey] = useState('');
-  const [byokBaseUrl, setByokBaseUrl] = useState('https://api.deepseek.com/v1');
-  const [byokModel, setByokModel] = useState('deepseek-chat');
+  const [customBaseUrl, setCustomBaseUrl] = useState('https://api.deepseek.com/v1');
+  const [customModel, setCustomModel] = useState('deepseek-chat');
+
+  const activePreset =
+    BYOK_PRESETS.find((p) => p.id === selectedPresetId) || BYOK_PRESETS[0];
 
   async function refresh() {
     setLoading(true);
@@ -154,19 +340,30 @@ export function AddOnsModal({ lang, onClose, onDataMutated }: AddOnsModalProps) 
     setBusy(true);
     setError('');
     try {
+      const isCustom = activePreset.id === 'custom';
       const res = await postAddOnAction({
         action: 'save_byok',
-        provider: byokProvider,
+        provider: activePreset.provider,
         apiKey: byokKey,
-        baseUrl: byokProvider === 'openai_compat' ? byokBaseUrl : undefined,
-        modelName: byokProvider === 'openai_compat' ? byokModel : undefined,
+        baseUrl:
+          activePreset.provider === 'openai_compat'
+            ? isCustom
+              ? customBaseUrl
+              : activePreset.baseUrl
+            : undefined,
+        modelName:
+          activePreset.provider === 'openai_compat'
+            ? isCustom
+              ? customModel
+              : activePreset.modelName
+            : undefined,
       });
       if (!res.ok) throw new Error(res.error || 'Validation failed');
       setByokKey('');
       flash(
         lang === 'zh'
-          ? '個人 AI 密鑰測試通過並已加密儲存！往後記賬完全使用你自己的免費額度。'
-          : 'Personal AI key verified & encrypted! Your account now runs on your own quota.'
+          ? `已成功綁定「${activePreset.titleZh}」！往後記賬完全使用你自己的額度，0 消耗公共配額。`
+          : `Connected "${activePreset.titleEn}"! Your account now runs exclusively on your own quota.`
       );
       await refresh();
     } catch (err) {
@@ -197,7 +394,7 @@ export function AddOnsModal({ lang, onClose, onDataMutated }: AddOnsModalProps) 
       onClick={onClose}
     >
       <div
-        className="hk-card-lg w-full max-w-2xl max-h-[92dvh] overflow-y-auto p-4 sm:p-6 space-y-4 animate-pop-in"
+        className="hk-card-lg w-full max-w-3xl max-h-[92dvh] overflow-y-auto p-4 sm:p-6 space-y-4 animate-pop-in"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -219,8 +416,8 @@ export function AddOnsModal({ lang, onClose, onDataMutated }: AddOnsModalProps) 
               </h2>
               <p className="text-xs font-medium" style={{ color: 'var(--text-muted)' }}>
                 {lang === 'zh'
-                  ? '完全自願授權：設定手機拍卡自動記賬，或綁定個人免費 AI 密鑰解鎖無限額度。'
-                  : '100% opt-in: link iPhone/Android payment automation or connect your own free AI key.'}
+                  ? '完全自願授權：設定手機拍卡自動記賬，或選用 5 種香港免 VPN 自備 AI 密鑰方案。'
+                  : '100% opt-in: link iPhone/Android payment automation or connect your own HK VPN-free AI key.'}
               </p>
             </div>
           </div>
@@ -264,7 +461,7 @@ export function AddOnsModal({ lang, onClose, onDataMutated }: AddOnsModalProps) 
             }}
           >
             <KeyRound className="w-4 h-4" />
-            {lang === 'zh' ? '自備免費 AI 密鑰' : 'Own Free AI Key'}
+            {lang === 'zh' ? '自備免費 AI 密鑰 (5 方案)' : 'Own AI Key (5 Options)'}
           </button>
         </div>
 
@@ -618,21 +815,22 @@ export function AddOnsModal({ lang, onClose, onDataMutated }: AddOnsModalProps) 
           </div>
         ) : config ? (
           /* ==================================================================
-             Section 2: Optional Bring Your Own Free AI Key (BYOK)
+             Section 2: 5 Clear HK VPN-Free BYOK Options + Comparison Guide
              ================================================================== */
           <div className="space-y-4">
-            <div className="hk-subtle p-4 space-y-2">
+            {/* Current Status Banner */}
+            <div className="hk-subtle p-3.5 space-y-1.5">
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <div className="flex items-center gap-2">
                   <Sparkles className="w-4 h-4" style={{ color: 'var(--accent-primary)' }} />
                   <h3 className="text-sm font-black">
                     {config.byok.enabled
                       ? lang === 'zh'
-                        ? '已連接你的個人 AI 密鑰（無限額度 · 0 消耗公共配額）'
+                        ? '已啟用你的個人 AI 密鑰（不限次數 · 不消耗公共額度）'
                         : 'Personal AI Key Active (Unlimited · 0% Shared Quota Used)'
                       : lang === 'zh'
-                        ? '目前使用平台免費配額（可選綁定個人免費密鑰）'
-                        : 'Currently Using Shared Free Quota (Optional Personal Key)'}
+                        ? '目前使用平台免費配額（可選綁定以下任一香港免 VPN 個人密鑰）'
+                        : 'Using Shared Free Quota (Optional: Pick Any HK VPN-Free Key Below)'}
                   </h3>
                 </div>
                 {config.byok.enabled && (
@@ -653,80 +851,164 @@ export function AddOnsModal({ lang, onClose, onDataMutated }: AddOnsModalProps) 
               </div>
               {config.byok.enabled && (
                 <p className="text-xs font-bold" style={{ color: 'var(--text-muted)' }}>
-                  {config.byok.provider === 'gemini' ? 'Google Gemini' : config.byok.modelName} ·{' '}
-                  <code>{config.byok.keyPreview}</code>
+                  {config.byok.provider === 'gemini'
+                    ? 'Google Vertex AI / Gemini'
+                    : `${config.byok.modelName || 'OpenAI-Compat'} (${config.byok.baseUrl || ''})`}{' '}
+                  · <code>{config.byok.keyPreview}</code>
                 </p>
               )}
-              <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+            </div>
+
+            {/* At-a-Glance Comparison Matrix */}
+            <div className="hk-card p-3.5 space-y-2">
+              <h4 className="text-xs font-black">
                 {lang === 'zh'
-                  ? '如平台公共免費額度滿額，或你想無限使用語音／截圖 AI，可花 1 分鐘免費申請自己的 Google Gemini API Key 並貼上。密鑰以 AES-256-GCM 加密保存，並經新加坡節點轉發（香港免 VPN）。'
-                  : 'Connect your own free Google Gemini API key in 1 minute for unlimited personal voice, screenshot & chat AI (AES-256-GCM encrypted, routed via Singapore so HK users need no VPN).'}
-              </p>
+                  ? '香港免 VPN 各方案分別一覽（點擊下方方案即時查看申請教學）'
+                  : 'Quick Comparison of HK VPN-Free AI Key Options'}
+              </h4>
+              <div className="overflow-x-auto">
+                <table className="w-full text-[11px] text-left border-collapse">
+                  <thead>
+                    <tr className="border-b" style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}>
+                      <th className="py-1.5 pr-2 font-black">{lang === 'zh' ? '方案' : 'Option'}</th>
+                      <th className="py-1.5 pr-2 font-black">{lang === 'zh' ? '免費政策' : 'Free Terms'}</th>
+                      <th className="py-1.5 pr-2 font-black">{lang === 'zh' ? '文字 / 微信語音' : 'Text'}</th>
+                      <th className="py-1.5 pr-2 font-black">{lang === 'zh' ? '截圖 📷' : 'Shots 📷'}</th>
+                      <th className="py-1.5 font-black">{lang === 'zh' ? '網頁錄音 🎙️' : 'Mic 🎙️'}</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
+                    <tr>
+                      <td className="py-1.5 pr-2 font-black">1. Vertex AI / Gemini</td>
+                      <td className="py-1.5 pr-2">{lang === 'zh' ? '90日免費試用' : '~90d Express'}</td>
+                      <td className="py-1.5 pr-2">✅</td>
+                      <td className="py-1.5 pr-2">✅</td>
+                      <td className="py-1.5">✅</td>
+                    </tr>
+                    <tr>
+                      <td className="py-1.5 pr-2 font-black">2. OpenRouter</td>
+                      <td className="py-1.5 pr-2">{lang === 'zh' ? '$0 永久免費' : '$0 Forever'}</td>
+                      <td className="py-1.5 pr-2">✅</td>
+                      <td className="py-1.5 pr-2">✅</td>
+                      <td className="py-1.5">{lang === 'zh' ? '用微信鍵盤' : 'WeChat KB'}</td>
+                    </tr>
+                    <tr>
+                      <td className="py-1.5 pr-2 font-black">3. 智譜 GLM</td>
+                      <td className="py-1.5 pr-2">{lang === 'zh' ? '$0 永久免費' : '$0 Forever'}</td>
+                      <td className="py-1.5 pr-2">✅</td>
+                      <td className="py-1.5 pr-2">✅</td>
+                      <td className="py-1.5">{lang === 'zh' ? '用微信鍵盤' : 'WeChat KB'}</td>
+                    </tr>
+                    <tr>
+                      <td className="py-1.5 pr-2 font-black">4. SiliconFlow Qwen</td>
+                      <td className="py-1.5 pr-2">{lang === 'zh' ? '$0 永久免費' : '$0 Forever'}</td>
+                      <td className="py-1.5 pr-2">✅</td>
+                      <td className="py-1.5 pr-2">❌</td>
+                      <td className="py-1.5">{lang === 'zh' ? '用微信鍵盤' : 'WeChat KB'}</td>
+                    </tr>
+                    <tr>
+                      <td className="py-1.5 pr-2 font-black">5. DeepSeek / 自訂</td>
+                      <td className="py-1.5 pr-2">{lang === 'zh' ? '超低按量計費' : 'Pay-as-you-go'}</td>
+                      <td className="py-1.5 pr-2">✅</td>
+                      <td className="py-1.5 pr-2">{lang === 'zh' ? '視乎模型' : 'Model dep.'}</td>
+                      <td className="py-1.5">{lang === 'zh' ? '用微信鍵盤' : 'WeChat KB'}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
             </div>
 
-            {/* 3-Step Free Gemini Key Guide */}
-            <div className="hk-card p-3.5 space-y-1.5 text-xs">
-              <p className="font-black text-sm">
-                {lang === 'zh' ? '1 分鐘免費取得 Google Gemini API Key（免信用卡）' : 'Get a Free Google Gemini Key in 1 Minute (No Credit Card)'}
-              </p>
-              <ol className="list-decimal pl-5 space-y-1" style={{ color: 'var(--text-muted)' }}>
-                <li>
-                  {lang === 'zh' ? '打開 Google AI Studio：' : 'Open Google AI Studio: '}{' '}
-                  <a
-                    href="https://aistudio.google.com/apikey"
-                    target="_blank"
-                    rel="noreferrer"
-                    className="underline font-bold"
-                    style={{ color: 'var(--accent-primary)' }}
+            {/* 5 One-Tap Preset Selector Cards */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+              {BYOK_PRESETS.map((preset) => {
+                const selected = preset.id === selectedPresetId;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => {
+                      setSelectedPresetId(preset.id);
+                      setError('');
+                    }}
+                    className="p-3 rounded-xl text-left border transition cursor-pointer space-y-1"
+                    style={{
+                      backgroundColor: selected ? 'var(--bg-card)' : 'var(--bg-card-subtle)',
+                      borderColor: selected ? 'var(--accent-primary)' : 'var(--border-subtle)',
+                      boxShadow: selected ? '0 0 0 2px var(--accent-primary)' : 'none',
+                    }}
                   >
-                    https://aistudio.google.com/apikey
-                  </a>
-                </li>
-                <li>
-                  {lang === 'zh'
-                    ? '登入你的 Google 賬戶 → 點擊「Create API key」→ 複製產生的密鑰（通常以 AIza 或 AQ. 開頭）。'
-                    : 'Sign in with Google → click "Create API key" → copy the generated key (starts with AIza or AQ.).'}
-                </li>
-                <li>
-                  {lang === 'zh'
-                    ? '貼到下方欄位並按「測試並啟用密鑰」，成功後即刻享有個人獨立 AI 配額！'
-                    : 'Paste it below and tap "Test & Activate Key" to switch immediately to your own quota!'}
-                </li>
-              </ol>
+                    <p className="text-xs font-black leading-snug">
+                      {lang === 'zh' ? preset.titleZh : preset.titleEn}
+                    </p>
+                    <span
+                      className="inline-block text-[10px] font-black px-2 py-0.5 rounded-full"
+                      style={{
+                        backgroundColor: selected ? 'var(--accent-warn)' : 'var(--bg-card)',
+                        color: selected ? 'var(--accent-warn-text)' : 'var(--text-muted)',
+                      }}
+                    >
+                      {lang === 'zh' ? preset.badgeZh : preset.badgeEn}
+                    </span>
+                    <p className="text-[10px] font-bold" style={{ color: 'var(--text-muted)' }}>
+                      {lang === 'zh' ? preset.hkVpnZh : preset.hkVpnEn}
+                    </p>
+                  </button>
+                );
+              })}
             </div>
 
-            {/* BYOK Connect Form */}
-            <form onSubmit={handleSaveByok} className="hk-card p-4 space-y-3">
-              <div>
-                <label className="block text-xs font-bold mb-1">
-                  {lang === 'zh' ? 'AI 供應商' : 'AI Provider'}
-                </label>
-                <select
-                  value={byokProvider}
-                  onChange={(e) => setByokProvider(e.target.value as 'gemini' | 'openai_compat')}
-                  className="hk-input w-full px-3 py-2 text-xs font-bold"
+            {/* Tailored Step-by-Step Instructions for Selected Preset */}
+            <div className="hk-card p-4 space-y-2.5 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-sm font-black">
+                  {lang === 'zh' ? activePreset.titleZh : activePreset.titleEn}
+                </p>
+                <a
+                  href={activePreset.signupUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="hk-btn px-3 py-1 text-[11px] font-black inline-flex items-center gap-1"
+                  style={{
+                    backgroundColor: 'var(--accent-warn)',
+                    color: 'var(--accent-warn-text)',
+                  }}
                 >
-                  <option value="gemini">
-                    {lang === 'zh'
-                      ? 'Google Gemini（免費推薦 · 支援語音 + 截圖 + 文字）'
-                      : 'Google Gemini (Free Recommended · Voice + Screenshot + Text)'}
-                  </option>
-                  <option value="openai_compat">
-                    {lang === 'zh'
-                      ? 'DeepSeek / OpenAI / Groq 相容密鑰（僅支援文字記賬）'
-                      : 'DeepSeek / OpenAI / Groq Compatible (Text Only)'}
-                  </option>
-                </select>
+                  {lang === 'zh' ? '打開官方申請頁面' : 'Open Official Key Page'}
+                  <ExternalLink className="w-3 h-3" />
+                </a>
               </div>
 
-              {byokProvider === 'openai_compat' && (
+              <p className="font-bold" style={{ color: 'var(--accent-primary)' }}>
+                {lang === 'zh' ? activePreset.featuresZh : activePreset.featuresEn}
+              </p>
+
+              <p className="leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+                <strong>{lang === 'zh' ? '方案特點與差異：' : 'Difference & Trade-offs: '}</strong>
+                {lang === 'zh' ? activePreset.tradeoffZh : activePreset.tradeoffEn}
+              </p>
+
+              <div className="hk-subtle p-3 space-y-1">
+                <p className="font-black">
+                  {lang === 'zh' ? '申請步驟（免 VPN）：' : 'Setup Steps (No VPN Needed):'}
+                </p>
+                <ol className="list-decimal pl-5 space-y-1" style={{ color: 'var(--text-muted)' }}>
+                  {(lang === 'zh' ? activePreset.stepsZh : activePreset.stepsEn).map((st) => (
+                    <li key={st}>{st}</li>
+                  ))}
+                </ol>
+              </div>
+            </div>
+
+            {/* Paste Key & Activate Form */}
+            <form onSubmit={handleSaveByok} className="hk-card p-4 space-y-3">
+              {activePreset.id === 'custom' && (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <div>
                     <label className="block text-xs font-bold mb-1">Base URL</label>
                     <input
                       type="url"
-                      value={byokBaseUrl}
-                      onChange={(e) => setByokBaseUrl(e.target.value)}
+                      value={customBaseUrl}
+                      onChange={(e) => setCustomBaseUrl(e.target.value)}
                       className="hk-input w-full px-3 py-2 text-xs font-mono"
                       required
                     />
@@ -735,8 +1017,8 @@ export function AddOnsModal({ lang, onClose, onDataMutated }: AddOnsModalProps) 
                     <label className="block text-xs font-bold mb-1">Model Name</label>
                     <input
                       type="text"
-                      value={byokModel}
-                      onChange={(e) => setByokModel(e.target.value)}
+                      value={customModel}
+                      onChange={(e) => setCustomModel(e.target.value)}
                       className="hk-input w-full px-3 py-2 text-xs font-mono"
                       required
                     />
@@ -746,13 +1028,15 @@ export function AddOnsModal({ lang, onClose, onDataMutated }: AddOnsModalProps) 
 
               <div>
                 <label className="block text-xs font-bold mb-1">
-                  {lang === 'zh' ? '貼上你的 API Key' : 'Paste Your API Key'}
+                  {lang === 'zh'
+                    ? `貼上你的「${activePreset.titleZh}」API Key`
+                    : `Paste Your "${activePreset.titleEn}" API Key`}
                 </label>
                 <input
                   type="password"
                   value={byokKey}
                   onChange={(e) => setByokKey(e.target.value)}
-                  placeholder={byokProvider === 'gemini' ? 'AIza... or AQ....' : 'sk-...'}
+                  placeholder={activePreset.keyPlaceholder}
                   className="hk-input w-full px-3 py-2 text-xs font-mono"
                   required
                 />
@@ -761,7 +1045,9 @@ export function AddOnsModal({ lang, onClose, onDataMutated }: AddOnsModalProps) 
               <div className="flex items-center justify-between gap-2 flex-wrap pt-1">
                 <span className="inline-flex items-center gap-1 text-[11px] font-bold" style={{ color: 'var(--text-muted)' }}>
                   <ShieldCheck className="w-3.5 h-3.5" style={{ color: 'var(--accent-primary)' }} />
-                  {lang === 'zh' ? 'AES-256-GCM 加密儲存，僅用於你的賬戶' : 'Encrypted with AES-256-GCM, private to your account'}
+                  {lang === 'zh'
+                    ? 'AES-256-GCM 加密保存 · 經新加坡節點安全轉發'
+                    : 'AES-256-GCM encrypted · routed securely via Singapore'}
                 </span>
                 <button
                   type="submit"
@@ -777,7 +1063,7 @@ export function AddOnsModal({ lang, onClose, onDataMutated }: AddOnsModalProps) 
                       ? '連線測試中…'
                       : 'Testing key…'
                     : lang === 'zh'
-                      ? '測試並啟用密鑰'
+                      ? '測試並啟用此密鑰'
                       : 'Test & Activate Key'}
                 </button>
               </div>

@@ -274,7 +274,7 @@ export function AdminConsoleTab({ lang, currentUserId }: AdminConsoleTabProps) {
                 className="text-[10px] font-black px-2 py-0.5 rounded-full"
                 style={{ backgroundColor: 'var(--accent-primary)', color: 'var(--accent-primary-text)' }}
               >
-                v1.2.0
+                v1.2.1
               </span>
             </div>
             <p className="text-xs font-medium" style={{ color: 'var(--text-muted)' }}>
@@ -686,30 +686,42 @@ export function AdminConsoleTab({ lang, currentUserId }: AdminConsoleTabProps) {
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
           <div className="hk-subtle p-3 space-y-1">
             <div className="flex items-center justify-between">
-              <span className="font-black">v1.2.0 (Current Live)</span>
+              <span className="font-black">v1.2.1 (Current Live)</span>
               <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-600">
                 Active
               </span>
             </div>
             <p style={{ color: 'var(--text-muted)' }}>
               {lang === 'zh'
-                ? '新增可選「⚡ 手機拍卡自動記賬」(0 AI 優先)、壓縮「📷 截圖識單」及「🔑 自備免費 AI 密鑰 (BYOK)」。'
-                : 'Adds optional Phone Auto-Record (0-AI-first), compressed Screenshot AI scan, and personal BYOK AI keys.'}
+                ? '升級 5 種香港免 VPN 自備 AI 密鑰方案（Vertex AI / OpenRouter / 智譜 GLM 免費識圖 / SiliconFlow / DeepSeek）及完整分別對照表。'
+                : 'Upgrades BYOK with 5 HK VPN-free presets (Vertex AI, OpenRouter, Zhipu GLM free vision, SiliconFlow, DeepSeek) & clear comparison guide.'}
             </p>
           </div>
 
           <div className="hk-subtle p-3 space-y-1">
             <div className="flex items-center justify-between">
-              <span className="font-black">v1.1.0 (Baseline — af12c34)</span>
+              <span className="font-black">v1.2.0 (3f76e49)</span>
               <span className="text-[10px] font-bold opacity-70">Saved Snapshot</span>
             </div>
             <p style={{ color: 'var(--text-muted)' }}>
               {lang === 'zh'
-                ? '招財貓 iPhone 圖示 + 管理後台 + 年度／月度分析報表（隨時可在 Vercel 點 ⋯ → Instant Rollback 或於電腦雙擊 VERSION_MANAGER.bat 還原，絕不遺失任何記賬資料）。'
-                : 'Lucky Cat iOS icon + Admin Console + Monthly/Yearly analytics. Revert anytime via Vercel Instant Rollback or VERSION_MANAGER.bat with zero data loss.'}
+                ? '新增可選「⚡ 手機拍卡自動記賬」(0 AI 優先)、壓縮「📷 截圖識單」及初版 BYOK。'
+                : 'Adds optional Phone Auto-Record (0-AI-first), compressed Screenshot AI scan, and initial BYOK.'}
+            </p>
+          </div>
+
+          <div className="hk-subtle p-3 space-y-1">
+            <div className="flex items-center justify-between">
+              <span className="font-black">v1.1.0 (af12c34)</span>
+              <span className="text-[10px] font-bold opacity-70">Baseline</span>
+            </div>
+            <p style={{ color: 'var(--text-muted)' }}>
+              {lang === 'zh'
+                ? '招財貓 iPhone 圖示 + 管理後台 + 年度／月度報表（可隨時 1-Click 還原，絕不遺失資料）。'
+                : 'Lucky Cat iOS icon + Admin Console + Monthly/Yearly analytics (1-click rollback anytime).'}
             </p>
           </div>
         </div>

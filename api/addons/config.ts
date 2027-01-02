@@ -88,10 +88,12 @@ async function validateOpenAiCompatKey(
       headers: {
         Authorization: `Bearer ${apiKey}`,
         'Content-Type': 'application/json',
+        'HTTP-Referer': 'https://xiaobai-ledger-peach.vercel.app',
+        'X-Title': 'XiaoBai HK Ledger',
       },
       body: JSON.stringify({
         model: modelName,
-        max_tokens: 8,
+        max_tokens: 12,
         messages: [{ role: 'user', content: 'Reply OK' }],
       }),
     });

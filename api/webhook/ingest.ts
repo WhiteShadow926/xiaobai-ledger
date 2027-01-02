@@ -216,6 +216,61 @@ Return STRICT JSON ONLY: {"categorySlug":"food","cleanDescription":"..."}`;
   return null;
 }
 
+async function classifyUnknownWithOpenAiCompat(
+  apiKey: string,
+  baseUrl: string,
+  modelName: string,
+  merchantText: string,
+  categories: CategoryRow[]
+): Promise<{ categorySlug: string; cleanDescription: string } | null> {
+  const catList = categories
+    .filter((c) => c.type === 'expense')
+    .map((c) => `${c.slug} (${c.name_zh}/${c.name_en})`)
+    .join(', ');
+  const prompt = `Classify this Hong Kong payment merchant/text into one slug from [${catList}] and return short clean description.
+Input: "${merchantText}"
+Return STRICT JSON ONLY: {"categorySlug":"food","cleanDescription":"..."}`;
+  try {
+    const cleanBase = baseUrl.replace(/\/+$/, '');
+    const res = await fetch(`${cleanBase}/chat/completions`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+        'HTTP-Referer': 'https://xiaobai-ledger-peach.vercel.app',
+        'X-Title': 'XiaoBai HK Ledger',
+      },
+      body: JSON.stringify({
+        model: modelName,
+        temperature: 0.1,
+        messages: [{ role: 'user', content: prompt }],
+      }),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      choices?: Array<{ message?: { content?: string } }>;
+    };
+    const raw = data.choices?.[0]?.message?.content || '';
+    const start = raw.indexOf('{');
+    const end = raw.lastIndexOf('}');
+    if (start >= 0 && end > start) {
+      const parsed = JSON.parse(raw.slice(start, end + 1)) as {
+        categorySlug?: string;
+        cleanDescription?: string;
+      };
+      if (parsed.categorySlug) {
+        return {
+          categorySlug: parsed.categorySlug,
+          cleanDescription: (parsed.cleanDescription || merchantText).slice(0, 60),
+        };
+      }
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
 export default async function handler(req: VercelRequest, res: VercelResponse): Promise<void> {
   if (req.method !== 'POST') {
     sendJson(res, 405, { error: 'Method not allowed' });
@@ -362,25 +417,43 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
     matchedCategory = matchLocalMerchant(`${description} ${combinedText}`, categories);
   }
 
-  // Tier 3: Gemini 3.5 Flash-Lite ONLY for brand-new unknown merchants
+  // Tier 3: AI Fallback ONLY for brand-new unknown merchants (supports Gemini & OpenAI-compat BYOK!)
   if (!matchedCategory) {
     const { data: byokRow } = await supabaseAdmin
       .from('user_ai_keys')
-      .select('provider, encrypted_key, is_enabled')
+      .select('provider, encrypted_key, base_url, model_name, is_enabled')
       .eq('user_id', userId)
       .maybeSingle();
 
-    let geminiKeyToUse = '';
-    if (byokRow?.is_enabled && byokRow.provider === 'gemini' && byokRow.encrypted_key) {
-      try {
-        geminiKeyToUse = decryptSecret(byokRow.encrypted_key, serviceRoleKey);
-        keySource = 'user_byok';
-      } catch {
-        geminiKeyToUse = '';
-      }
-    }
+    let aiPick: { categorySlug: string; cleanDescription: string } | null = null;
+    let usedProvider = 'gemini';
+    let usedModel = 'gemini-3.5-flash-lite';
 
-    if (!geminiKeyToUse) {
+    if (byokRow?.is_enabled && byokRow.encrypted_key) {
+      try {
+        const decryptedKey = decryptSecret(byokRow.encrypted_key, serviceRoleKey);
+        keySource = 'user_byok';
+        if (byokRow.provider === 'openai_compat') {
+          usedProvider = 'openai_compat';
+          usedModel = byokRow.model_name || 'openrouter/free';
+          aiPick = await classifyUnknownWithOpenAiCompat(
+            decryptedKey,
+            byokRow.base_url || 'https://openrouter.ai/api/v1',
+            usedModel,
+            `${description} ${combinedText}`,
+            categories
+          );
+        } else {
+          aiPick = await classifyUnknownWithGeminiLite(
+            decryptedKey,
+            `${description} ${combinedText}`,
+            categories
+          );
+        }
+      } catch {
+        aiPick = null;
+      }
+    } else {
       const isUnlimited =
         Boolean(profile.is_admin) || profile.plan_tier === 'owner' || profile.plan_tier === 'vip';
       const { count: usedToday } = await supabaseAdmin
@@ -390,31 +463,33 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
         .eq('usage_date', hkTodayIso)
         .eq('key_source', 'platform');
 
-      if (isUnlimited || (usedToday ?? 0) < Number(profile.daily_ai_limit ?? 50)) {
-        geminiKeyToUse = (process.env.GEMINI_API_KEY || '').trim();
+      const ownerGeminiKey = (process.env.GEMINI_API_KEY || '').trim();
+      if (ownerGeminiKey && (isUnlimited || (usedToday ?? 0) < Number(profile.daily_ai_limit ?? 50))) {
         keySource = 'platform';
+        aiPick = await classifyUnknownWithGeminiLite(
+          ownerGeminiKey,
+          `${description} ${combinedText}`,
+          categories
+        );
       }
     }
 
-    if (geminiKeyToUse) {
-      const aiPick = await classifyUnknownWithGeminiLite(geminiKeyToUse, `${description} ${combinedText}`, categories);
-      if (aiPick) {
-        usedAi = true;
-        matchedCategory = categories.find((c) => c.slug === aiPick.categorySlug) || null;
-        if (!body.merchant && aiPick.cleanDescription) {
-          description = aiPick.cleanDescription;
-        }
-        await supabaseAdmin.from('ai_usage_logs').insert({
-          user_id: userId,
-          provider: 'gemini',
-          model: 'gemini-3.5-flash-lite',
-          input_type: 'text',
-          items_parsed: 1,
-          est_tokens: 160,
-          usage_date: hkTodayIso,
-          key_source: keySource,
-        });
+    if (aiPick) {
+      usedAi = true;
+      matchedCategory = categories.find((c) => c.slug === aiPick.categorySlug) || null;
+      if (!body.merchant && aiPick.cleanDescription) {
+        description = aiPick.cleanDescription;
       }
+      await supabaseAdmin.from('ai_usage_logs').insert({
+        user_id: userId,
+        provider: usedProvider,
+        model: usedModel,
+        input_type: 'text',
+        items_parsed: 1,
+        est_tokens: 160,
+        usage_date: hkTodayIso,
+        key_source: keySource,
+      });
     }
   }
 
